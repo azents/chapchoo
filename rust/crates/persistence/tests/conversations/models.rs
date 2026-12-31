@@ -1,11 +1,19 @@
 use super::*;
 use chapchoo_domain::LaunchCapture;
 use chapchoo_persistence::{
-    ConversationDeliveryTarget, ConversationInputOutcome, ConversationInputPreparation,
-    ConversationModelChoice, ConversationModelObservation, ConversationModelSave,
-    ConversationModelStart, ConversationModelStartAdmission, ConversationModelStartOutcome,
-    ConversationModelTarget, ConversationOperationForwarding,
+    ConversationDeliveryTarget, ConversationInputAuthority, ConversationInputOutcome,
+    ConversationInputPreparation, ConversationModelChoice, ConversationModelObservation,
+    ConversationModelSave, ConversationModelStart, ConversationModelStartAdmission,
+    ConversationModelStartOutcome, ConversationModelTarget, ConversationOperationForwarding,
+    IndependentTextInsertion, NativeInputEvent,
 };
+
+const RETIRE_INDEPENDENT_MODEL_FIXTURES: &str = "
+    DELETE FROM conversation_input_results
+    WHERE event_id IN ('first-independent-model','second-independent-model');
+    DELETE FROM conversation_input_text_grants
+    WHERE request_id IN ('first-independent-model','second-independent-model');
+";
 
 async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
     let owner = f.owner.digest();
@@ -366,6 +374,88 @@ async fn exercise(store: &Store, f: &Fixture) -> Result<(), TestError> {
             )
             .await?;
     }
+    let mut independent = Vec::new();
+    for (request, model) in [
+        ("first-independent-model", "fixture-a"),
+        ("second-independent-model", second.id.as_str()),
+    ] {
+        let input = store
+            .accept_conversation_input(
+                &owner,
+                &AcceptConversationInput {
+                    agent_id: f.agent.id.clone(),
+                    conversation_id: Some(id.into()),
+                    request_id: request.into(),
+                    target: ConversationTarget::Snapshot(active_source.snapshot.clone()),
+                    text: ConversationText::parse("Independent model reservation fixture".into())?,
+                },
+                f.now,
+            )
+            .await?;
+        let claim = f.claim(store, id, &input.id).await?;
+        let authority = ConversationInputAuthority {
+            agent_id: f.agent.id.clone(),
+            conversation_id: id.into(),
+            input_id: input.id.clone(),
+            claim_id: claim.clone(),
+        };
+        let operation = ConversationOperationForwarding {
+            agent_id: &f.agent.id,
+            conversation_id: id,
+            operation_id: &input.id,
+            target: &active_source,
+        };
+        store
+            .queued_begin_independent_text_forwarding(&authority, &route, &operation)
+            .await?;
+        let start = ConversationModelStart {
+            target: target.clone(),
+            operation_id: input.id.clone(),
+            capable: true,
+            permission_mode_capable: true,
+        };
+        assert!(matches!(
+            store.reserve_conversation_model_start(&source, &start).await?,
+            ConversationModelStartAdmission::Reserved { model_id: Some(value), .. } if value == model
+        ));
+        if independent.is_empty() {
+            store
+                .fail_independent_input_attempt(&source, &operation, &claim)
+                .await?;
+            store
+                .save_conversation_model(
+                    &owner,
+                    &f.agent.id,
+                    &ConversationModelSave {
+                        target: target.clone(),
+                        request_id: "model-owner-save-next-independent".into(),
+                        expected_request_id: Some(next.request_id.clone()),
+                        model_id: Some(second.id.clone()),
+                        tuning: Default::default(),
+                    },
+                    f.now,
+                )
+                .await?;
+        }
+        independent.push((input.id, claim, request));
+    }
+    for (input, claim, event) in independent.into_iter().rev() {
+        store
+            .record_independent_text_insertion(
+                &source,
+                &ConversationOperationForwarding {
+                    agent_id: &f.agent.id,
+                    conversation_id: id,
+                    operation_id: &input,
+                    target: &active_source,
+                },
+                IndependentTextInsertion {
+                    publication_id: &claim,
+                    event: NativeInputEvent::Item(event),
+                },
+            )
+            .await?;
+    }
     Ok(())
 }
 
@@ -385,6 +475,14 @@ fn sqlite_model_selection_serializes_with_start_and_keeps_exact_receipts() -> Re
     let f = runtime.block_on(fixture(&store))?;
     runtime.block_on(exercise(&store, &f))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000070"
+    );
+    assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
+    connection.batch_execute(RETIRE_INDEPENDENT_MODEL_FIXTURES)?;
     for expected in [
         "00000000000069",
         "00000000000068",
@@ -462,6 +560,18 @@ fn postgres_model_selection_serializes_with_start_and_keeps_exact_receipts() -> 
         let f = runtime.block_on(fixture(&store))?;
         runtime.block_on(exercise(&store, &f))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
+            "00000000000070"
+        );
+        assert!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)
+                .is_err()
+        );
+        connection.batch_execute(RETIRE_INDEPENDENT_MODEL_FIXTURES)?;
         for expected in [
             "00000000000069",
             "00000000000068",

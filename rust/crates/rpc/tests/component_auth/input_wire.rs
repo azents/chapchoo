@@ -39,6 +39,7 @@ pub(super) async fn exercise(
         target: &target,
     };
     let command = c::InputCommand {
+        publication: None,
         agent_id: context.agent.id.clone(),
         conversation_id: conversation.into(),
         operation_id: receipt.id.clone(),
@@ -163,6 +164,28 @@ pub(super) async fn exercise(
         bytes.extend(chunk.content);
     }
     assert_eq!(bytes, text.as_bytes());
+    let mut independent_command = command.clone();
+    independent_command.publication = Some(c::InputPublicationGrant {
+        id: claim.clone(),
+        expires_at: receipt.expires_at(),
+    });
+    assert_eq!(
+        client
+            .pull_input(authenticated(
+                c::InputChunkRequest {
+                    source: Some(context.source.clone()),
+                    command: Some(independent_command),
+                    offset: 0,
+                    guards_model_start: true,
+                },
+                context.key,
+            )?)
+            .await
+            .err()
+            .ok_or("Legacy grant exposed an independent body")?
+            .code(),
+        Code::NotFound,
+    );
     let ungranted_insertion = c::InputInsertionReport {
         source: Some(context.source.clone()),
         command: Some(command.clone()),

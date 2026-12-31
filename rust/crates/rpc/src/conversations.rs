@@ -20,8 +20,8 @@ use chapchoo_protocol::conversations::{
 };
 use chapchoo_service::{
     AcceptanceTime, ConversationDeliveryTarget, ConversationForeground, ConversationInputService,
-    ConversationPreparationFacts, ConversationService, ConversationStopReceipt,
-    ConversationStopService, ConversationStopState, ConversationWorkTarget, SaveHarnessSupply,
+    ConversationService, ConversationStopReceipt, ConversationStopService, ConversationStopState,
+    ConversationWorkTarget, SaveHarnessSupply,
 };
 use std::sync::{
     Arc,
@@ -267,12 +267,17 @@ fn native(value: &ConversationDeliveryTarget) -> wire::NativeTarget {
         native_session_id: value.native_session.as_str().into(),
     }
 }
-fn startup_preparation(facts: ConversationPreparationFacts) -> wire::InputPreparation {
+fn startup_preparation(
+    observed: chapchoo_service::ConnectionStartupObservation,
+) -> wire::InputPreparation {
     use chapchoo_service::{
         ConversationPreparationFailure as Failure, ConversationPreparationOutcome as Outcome,
         ConversationPreparationState as State,
     };
+    let facts = observed.facts;
     wire::InputPreparation {
+        startup_generation: Some(observed.operation_id),
+        startup_expires_at: Some(observed.expires_at),
         requested_supply: Some(wire_supply(facts.requested_supply)),
         observation: Some(match facts.state {
             State::PossibleForwarding => {
@@ -676,7 +681,7 @@ impl Conversations for ConversationServices {
             .connection_startup(actor.admission(), &value.agent_id, now)
             .await
             .map_err(status)?
-            .map(|observed| startup_preparation(observed.facts));
+            .map(startup_preparation);
         let codex_launch_failure = match self
             .conversation
             .codex_launch_failure(actor.admission(), &value.agent_id, &current.id, now)

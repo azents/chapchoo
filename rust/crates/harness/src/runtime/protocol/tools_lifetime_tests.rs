@@ -29,6 +29,81 @@ impl crate::NativeToolLifetime for Lease {
         })
     }
 }
+
+struct DelayedProvider {
+    release: Semaphore,
+    provision: Mutex<Option<crate::NativeToolProvision>>,
+}
+
+impl crate::NativeToolsProvider for DelayedProvider {
+    fn provide<'a>(
+        &'a self,
+        _: &'a NativeAuthenticationBinding,
+    ) -> crate::NativeToolsFuture<'a, crate::NativeToolProvision> {
+        Box::pin(async {
+            self.release
+                .acquire()
+                .await
+                .map_err(|error| crate::NativeToolsError::new(error.into()))?
+                .forget();
+            self.provision
+                .lock()
+                .await
+                .take()
+                .ok_or_else(|| crate::NativeToolsError::new(Box::new(Error::NotAdmitted)))
+        })
+    }
+}
+
+#[tokio::test]
+async fn expired_tool_preparation_keeps_late_cleanup_owned() -> Result<(), TestError> {
+    let saved = tempfile::tempdir()?;
+    let mut owner = state(NativeStorage::open(saved.path())?)?;
+    let closed = Arc::new(AtomicBool::new(false));
+    let entered = Arc::new(Semaphore::new(0));
+    let release = Arc::new(Semaphore::new(0));
+    let finished = Arc::new(AtomicBool::new(false));
+    let provider = Arc::new(DelayedProvider {
+        release: Semaphore::new(0),
+        provision: Mutex::new(Some(crate::NativeToolProvision::new(
+            crate::NativeMcpDeclaration::http(
+                "http://127.0.0.1:12345/mcp",
+                BearerSecret::generate()?,
+            )?,
+            Box::new(Lease {
+                closed: closed.clone(),
+                entered: entered.clone(),
+                release: release.clone(),
+                finished: finished.clone(),
+            }),
+        ))),
+    });
+    let binding = NativeAuthenticationBinding {
+        agent_id: "agent".into(),
+        conversation_id: "conversation".into(),
+        operation_id: "startup".into(),
+        execution_id: "execution".into(),
+        authentication_id: "authentication".into(),
+        source: [0; 24],
+    };
+    assert!(matches!(
+        owner
+            .provision_for_start(provider.clone(), binding, tokio::time::Instant::now())
+            .await,
+        Err(Error::NotAdmitted)
+    ));
+    assert!(owner.pending_tools.is_none());
+    assert!(owner.expired_setup_cleanup.is_some());
+    provider.release.add_permits(1);
+    entered.acquire().await?.forget();
+    assert!(closed.load(Ordering::Acquire));
+    assert!(!finished.load(Ordering::Acquire));
+    release.add_permits(1);
+    owner.finish_expired_setup_cleanup().await?;
+    assert!(finished.load(Ordering::Acquire));
+    Ok(())
+}
+
 #[tokio::test]
 async fn cancelled_native_retirement_keeps_pending_tools_and_prior_cleanup_failure()
 -> Result<(), TestError> {

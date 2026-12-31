@@ -724,6 +724,8 @@ export interface InputPreparation {
   possibleForwarding?: Empty | undefined;
   sessionReady?: NativeTarget | undefined;
   failed?: SetupFailure | undefined;
+  startupGeneration?: string | undefined;
+  startupExpiresAt?: bigint | undefined;
 }
 
 export interface AnswerStrings {
@@ -1292,6 +1294,7 @@ export interface SetupCommand {
   supply: HarnessSupply | undefined;
   initial?: InitialNativeContext | undefined;
   existing?: NativeTarget | undefined;
+  expiresAt?: bigint | undefined;
 }
 
 export interface SetupCheck {
@@ -1325,6 +1328,13 @@ export interface InputCommand {
   conversationId: string;
   operationId: string;
   target: NativeTarget | undefined;
+  publication: InputPublicationGrant | undefined;
+}
+
+export interface InputPublicationGrant {
+  id: string;
+  /** Absolute deadline in Unix milliseconds from the accepted request. */
+  expiresAt: bigint;
 }
 
 export interface InputChunkRequest {
@@ -8306,7 +8316,14 @@ export const OwnerInputStatus: MessageFns<OwnerInputStatus> = {
 };
 
 function createBaseInputPreparation(): InputPreparation {
-  return { requestedSupply: undefined, possibleForwarding: undefined, sessionReady: undefined, failed: undefined };
+  return {
+    requestedSupply: undefined,
+    possibleForwarding: undefined,
+    sessionReady: undefined,
+    failed: undefined,
+    startupGeneration: undefined,
+    startupExpiresAt: undefined,
+  };
 }
 
 export const InputPreparation: MessageFns<InputPreparation> = {
@@ -8322,6 +8339,15 @@ export const InputPreparation: MessageFns<InputPreparation> = {
     }
     if (message.failed !== undefined) {
       writer.uint32(32).int32(message.failed);
+    }
+    if (message.startupGeneration !== undefined) {
+      writer.uint32(42).string(message.startupGeneration);
+    }
+    if (message.startupExpiresAt !== undefined) {
+      if (BigInt.asIntN(64, message.startupExpiresAt) !== message.startupExpiresAt) {
+        throw new globalThis.Error("value provided for field message.startupExpiresAt of type int64 too large");
+      }
+      writer.uint32(48).int64(message.startupExpiresAt);
     }
     return writer;
   },
@@ -8371,6 +8397,22 @@ export const InputPreparation: MessageFns<InputPreparation> = {
             message.failed = reader.int32() as any;
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.startupGeneration = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.startupExpiresAt = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8398,6 +8440,10 @@ export const InputPreparation: MessageFns<InputPreparation> = {
       ? NativeTarget.fromPartial(object.sessionReady)
       : undefined;
     message.failed = object.failed ?? undefined;
+    message.startupGeneration = object.startupGeneration ?? undefined;
+    message.startupExpiresAt = (object.startupExpiresAt !== undefined && object.startupExpiresAt !== null)
+      ? BigInt(object.startupExpiresAt)
+      : undefined;
     return message;
   },
 };
@@ -15545,6 +15591,7 @@ function createBaseSetupCommand(): SetupCommand {
     supply: undefined,
     initial: undefined,
     existing: undefined,
+    expiresAt: undefined,
   };
 }
 
@@ -15567,6 +15614,12 @@ export const SetupCommand: MessageFns<SetupCommand> = {
     }
     if (message.existing !== undefined) {
       NativeTarget.encode(message.existing, writer.uint32(50).fork()).join();
+    }
+    if (message.expiresAt !== undefined) {
+      if (BigInt.asIntN(64, message.expiresAt) !== message.expiresAt) {
+        throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
+      }
+      writer.uint32(56).int64(message.expiresAt);
     }
     return writer;
   },
@@ -15632,6 +15685,14 @@ export const SetupCommand: MessageFns<SetupCommand> = {
             message.existing = NativeTarget.decode(reader, reader.uint32());
             continue;
           }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.expiresAt = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -15660,6 +15721,9 @@ export const SetupCommand: MessageFns<SetupCommand> = {
       : undefined;
     message.existing = (object.existing !== undefined && object.existing !== null)
       ? NativeTarget.fromPartial(object.existing)
+      : undefined;
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null)
+      ? BigInt(object.expiresAt)
       : undefined;
     return message;
   },
@@ -15902,7 +15966,7 @@ export const SetupReport: MessageFns<SetupReport> = {
 };
 
 function createBaseInputCommand(): InputCommand {
-  return { agentId: "", conversationId: "", operationId: "", target: undefined };
+  return { agentId: "", conversationId: "", operationId: "", target: undefined, publication: undefined };
 }
 
 export const InputCommand: MessageFns<InputCommand> = {
@@ -15918,6 +15982,9 @@ export const InputCommand: MessageFns<InputCommand> = {
     }
     if (message.target !== undefined) {
       NativeTarget.encode(message.target, writer.uint32(34).fork()).join();
+    }
+    if (message.publication !== undefined) {
+      InputPublicationGrant.encode(message.publication, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -15967,6 +16034,14 @@ export const InputCommand: MessageFns<InputCommand> = {
             message.target = NativeTarget.decode(reader, reader.uint32());
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.publication = InputPublicationGrant.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -15990,6 +16065,79 @@ export const InputCommand: MessageFns<InputCommand> = {
     message.target = (object.target !== undefined && object.target !== null)
       ? NativeTarget.fromPartial(object.target)
       : undefined;
+    message.publication = (object.publication !== undefined && object.publication !== null)
+      ? InputPublicationGrant.fromPartial(object.publication)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseInputPublicationGrant(): InputPublicationGrant {
+  return { id: "", expiresAt: 0n };
+}
+
+export const InputPublicationGrant: MessageFns<InputPublicationGrant> = {
+  encode(message: InputPublicationGrant, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.expiresAt !== 0n) {
+      if (BigInt.asIntN(64, message.expiresAt) !== message.expiresAt) {
+        throw new globalThis.Error("value provided for field message.expiresAt of type int64 too large");
+      }
+      writer.uint32(16).int64(message.expiresAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InputPublicationGrant {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInputPublicationGrant();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.expiresAt = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InputPublicationGrant>, I>>(base?: I): InputPublicationGrant {
+    return InputPublicationGrant.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InputPublicationGrant>, I>>(object: I): InputPublicationGrant {
+    const message = createBaseInputPublicationGrant();
+    message.id = object.id ?? "";
+    message.expiresAt = (object.expiresAt !== undefined && object.expiresAt !== null) ? BigInt(object.expiresAt) : 0n;
     return message;
   },
 };

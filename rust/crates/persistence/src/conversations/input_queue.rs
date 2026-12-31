@@ -217,7 +217,7 @@ impl Store {
     /// a native task or creates deleted-item history.
     /// The caller advances the directory watermark only on successful commit.
     pub async fn sweep_expirations(&self, since: i64) -> Result<i64, StoreError> {
-        operation!(self, notify_after events, |connection, dialect| {
+        let input_expirations = operation!(self, notify_after events, |connection, dialect| {
             let now = crate::directory::database_now!(connection, dialect);
             // A crashed owner cannot publish withdrawal. Match the database
             // clock used by Computer projections, even after Watch recovers.
@@ -300,6 +300,8 @@ impl Store {
                 }
             }
             Ok(now)
-        })
+        });
+        let startup_expirations = self.sweep_startup_expirations().await;
+        input_expirations.and_then(|watermark| startup_expirations.map(|()| watermark))
     }
 }

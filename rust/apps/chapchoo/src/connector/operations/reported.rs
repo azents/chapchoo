@@ -162,6 +162,7 @@ mod tests {
             ..first.clone()
         };
         let command = c::SetupCommand {
+            expires_at: None,
             operation_id: "setup".into(),
             agent_id: "agent".into(),
             conversation_id: "conversation".into(),
@@ -217,6 +218,7 @@ mod tests {
             },
             Arc::new(authentication),
             Arc::new(tools),
+            tokio::time::Instant::now() + std::time::Duration::from_secs(300),
         )?;
         let outcome = NativeSetupObservation::Failed(NativeSetupFailure::SourceUnavailable);
         assert_eq!(rx.await??, outcome);
@@ -360,6 +362,7 @@ mod tests {
         let report = Report::Input(c::InputReport {
             source: None,
             command: Some(c::InputCommand {
+                publication: None,
                 agent_id: "agent".into(),
                 conversation_id: "conversation".into(),
                 operation_id: id.into(),
@@ -438,6 +441,7 @@ mod tests {
                 Report::Input(c::InputReport {
                     source: None,
                     command: Some(c::InputCommand {
+                        publication: None,
                         operation_id: "deleted".into(),
                         ..Default::default()
                     }),

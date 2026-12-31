@@ -38,8 +38,8 @@ impl Session {
             Self::Acp(session) => steering::steer(session, text, route).await,
             Self::AppServer(thread) => {
                 let pending = match route {
-                    Some(route) => route.publish(|| thread.steering(text))?,
-                    None => thread.steering(text)?,
+                    Some(route) => route.publish(|| thread.steering(text, None))?,
+                    None => thread.steering(text, None)?,
                 };
                 match pending {
                     Some(pending) => Ok(Some(NativePromptAcceptance::Inserted {
@@ -51,6 +51,18 @@ impl Session {
         }
     }
 
+    pub(super) fn steer_verified(
+        &self,
+        text: &ConversationText,
+        route: &ContinuationRoute,
+        grant: (&crate::InputPublication, tokio::time::Instant),
+    ) -> Result<Option<impl Future<Output = Result<String, Error>> + use<>>, Error> {
+        let Self::AppServer(thread) = self else {
+            return Err(Error::NotAdmitted);
+        };
+        route.publish(|| thread.steering(text, Some(grant)))
+    }
+
     #[cfg(test)]
     pub(super) fn enqueue_prompt(
         &self,
@@ -58,7 +70,7 @@ impl Session {
         model: Option<&str>,
         tuning: &chapchoo_domain::ConversationModelTuning,
     ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
-        self.enqueue_input(text, model, tuning, None)
+        self.enqueue_input(text, model, tuning, None, None)
     }
 
     pub(super) fn enqueue_input(
@@ -67,15 +79,16 @@ impl Session {
         model: Option<&str>,
         tuning: &chapchoo_domain::ConversationModelTuning,
         task: Option<task_guidance::TaskInput<'_>>,
+        grant: Option<(&crate::InputPublication, tokio::time::Instant)>,
     ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
         let (acp, direct) = match self {
-            Self::Acp(session) if task.is_none() => {
+            Self::Acp(session) if task.is_none() && grant.is_none() => {
                 (Some(session.send_prompt(text.as_str())), None)
             }
             Self::Acp(_) => return Err(Error::NotAdmitted),
             Self::AppServer(thread) => (
                 None,
-                Some(thread.enqueue_typed_prompt(text, model, tuning, task)?),
+                Some(thread.enqueue_typed_prompt(text, model, tuning, task, grant)?),
             ),
         };
         Ok(async move {

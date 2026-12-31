@@ -45,6 +45,10 @@ pub(super) async fn pull(
                 target: &target,
             },
             value.offset,
+            command
+                .publication
+                .as_ref()
+                .map(|grant| (grant.id.as_str(), grant.expires_at)),
         )
         .await
         .map_err(status)?;
@@ -186,6 +190,7 @@ pub(super) async fn report(
                         operation_id: &command.operation_id,
                         target: &target,
                     },
+                    command.publication.as_ref().map(|grant| grant.id.as_str()),
                 )
                 .await
                 .map_err(status)?;
@@ -232,6 +237,15 @@ pub(super) async fn report_insertion(
     let command = value
         .command
         .ok_or_else(|| Status::invalid_argument("Input operation is required"))?;
+    if command
+        .publication
+        .as_ref()
+        .is_some_and(|grant| grant.id != value.publication_id)
+    {
+        return Err(Status::failed_precondition(
+            "Input insertion publication does not match the command",
+        ));
+    }
     let target = target(&command)?;
     let event = match &value.event {
         Some(wire::input_insertion_report::Event::NativeItemId(item)) => {

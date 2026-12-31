@@ -77,6 +77,12 @@ pub struct ConversationInputReceipt {
     pub text: ConversationText,
     pub accepted_at: i64,
 }
+impl ConversationInputReceipt {
+    pub fn expires_at(&self) -> i64 {
+        self.accepted_at
+            .saturating_add(super::input_queue::INPUT_LIFETIME_MS)
+    }
+}
 /// Bounded acceptance metadata; status reads never load the submitted text.
 pub struct ConversationInputReference {
     pub id: String,

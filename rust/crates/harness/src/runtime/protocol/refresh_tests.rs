@@ -457,9 +457,15 @@ async fn deferred_setup_resolves_optional_tools_only_at_the_idle_cut() -> Result
         json!({"sessionUpdate":"state_update","state":"running"}),
     )?;
     assert!(state.requires_idle_application(&operation, settings.as_ref()));
+    let expires_at = tokio::time::Instant::now() + Duration::from_secs(300);
     assert!(matches!(
         state
-            .setup(operation.clone(), auth.clone(), settings.clone())
+            .setup(
+                operation.clone(),
+                auth.clone(),
+                settings.clone(),
+                expires_at
+            )
             .await,
         Err(Error::DeliveryUncertain)
     ));
@@ -472,7 +478,9 @@ async fn deferred_setup_resolves_optional_tools_only_at_the_idle_cut() -> Result
         json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}),
     )?;
     assert!(matches!(
-        state.setup(operation, auth, settings.clone()).await,
+        state
+            .setup(operation, auth, settings.clone(), expires_at)
+            .await,
         Err(Error::ToolsProvision(_))
     ));
     assert_eq!(settings.selected.load(Ordering::SeqCst), 2);

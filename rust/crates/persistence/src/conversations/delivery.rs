@@ -312,6 +312,19 @@ pub(super) fn current(
     }
     Ok(())
 }
+#[derive(Clone, Copy)]
+enum InputBodyGrant<'a> {
+    LegacyText,
+    IndependentText {
+        publication_id: &'a str,
+        expires_at: i64,
+    },
+    Staged {
+        claim_id: &'a str,
+        stage_call_id: &'a str,
+    },
+}
+
 impl Store {
     /// Read only a sealed operation's exact input under current execution/source
     /// authority. A byte chunk may split a UTF-8 code point.
@@ -321,7 +334,27 @@ impl Store {
         draft: &ConversationOperationForwarding<'_>,
         offset: u32,
     ) -> Result<ConversationInputChunk, StoreError> {
-        self.connector_input_body(source, draft, offset, None).await
+        self.connector_input_body(source, draft, offset, InputBodyGrant::LegacyText)
+            .await
+    }
+    pub async fn connector_independent_input_chunk(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        draft: &ConversationOperationForwarding<'_>,
+        offset: u32,
+        publication_id: &str,
+        expires_at: i64,
+    ) -> Result<ConversationInputChunk, StoreError> {
+        self.connector_input_body(
+            source,
+            draft,
+            offset,
+            InputBodyGrant::IndependentText {
+                publication_id,
+                expires_at,
+            },
+        )
+        .await
     }
     /// Read the unchanged body of a sealed attachment input. Unlike a text
     /// pull, a file input also requires the live claim.
@@ -336,7 +369,10 @@ impl Store {
             source,
             pickup.operation,
             offset,
-            Some((pickup.claim_id, stage_call_id)),
+            InputBodyGrant::Staged {
+                claim_id: pickup.claim_id,
+                stage_call_id,
+            },
         )
         .await
     }
@@ -345,11 +381,11 @@ impl Store {
         source: &crate::ConnectorSource<'_>,
         draft: &ConversationOperationForwarding<'_>,
         offset: u32,
-        staged: Option<(&str, &str)>,
+        body_grant: InputBodyGrant<'_>,
     ) -> Result<ConversationInputChunk, StoreError> {
         let (agent, id, operation) = ids(draft)?;
         operation!(self, |connection, dialect| {
-            let (row, route) = if let Some((claim_id, _)) = staged {
+            let (row, route) = if let InputBodyGrant::Staged { claim_id, .. } = body_grant {
                 let expected_computer = super::attachment_pickup::observed_pickup_computer!(
                     connection, dialect, source, id, agent
                 );
@@ -390,7 +426,11 @@ impl Store {
             current(&row, agent, draft.target)?;
             let previous =
                 delivery!(connection, dialect, operation).ok_or(StoreError::InvalidTransition)?;
-            if let Some((claim_id, stage_call_id)) = staged {
+            if let InputBodyGrant::Staged {
+                claim_id,
+                stage_call_id,
+            } = body_grant
+            {
                 let key = pickup_key(
                     (source.session_id, source.control_id, source.connection_id),
                     draft,
@@ -413,6 +453,41 @@ impl Store {
                 )
             {
                 return Err(StoreError::Conflict);
+            }
+            match body_grant {
+                InputBodyGrant::LegacyText => {
+                    if independent_text::has_grant!(connection, dialect, id, operation) {
+                        return Err(StoreError::InvalidTransition);
+                    }
+                }
+                InputBodyGrant::IndependentText {
+                    publication_id,
+                    expires_at,
+                } => {
+                    let grant_id =
+                        EntityId::from_dto(EntityKind::ConversationOperation, publication_id)?;
+                    let grant = independent_text::text_grant!(connection, dialect, id, operation)
+                        .ok_or(StoreError::NotFound)?;
+                    if grant.publication_id != grant_id
+                        || grant.execution_id != route._execution_id
+                        || grant.source_snapshot != draft.target.snapshot.as_str()
+                        || grant.native_session_id != draft.target.native_session.as_str()
+                        || grant
+                            .accepted_at
+                            .saturating_add(super::input_queue::INPUT_LIFETIME_MS)
+                            != expires_at
+                        || !grant.awaiting_first_result
+                    {
+                        return Err(StoreError::Conflict);
+                    }
+                    super::input_queue::require_consumer!(
+                        connection,
+                        dialect,
+                        operation,
+                        publication_id
+                    );
+                }
+                InputBodyGrant::Staged { .. } => {}
             }
             let query = match dialect {
                 Dialect::Postgres => {
@@ -1133,11 +1208,39 @@ impl Store {
         source: &crate::ConnectorSource<'_>,
         draft: &ConversationOperationForwarding<'_>,
     ) -> Result<(), StoreError> {
+        self.fail_input_attempt(source, draft, None).await
+    }
+    pub async fn fail_independent_input_attempt(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        draft: &ConversationOperationForwarding<'_>,
+        publication_id: &str,
+    ) -> Result<(), StoreError> {
+        let publication_id = EntityId::from_dto(EntityKind::ConversationOperation, publication_id)?;
+        self.fail_input_attempt(source, draft, Some(publication_id))
+            .await
+    }
+    async fn fail_input_attempt(
+        &self,
+        source: &crate::ConnectorSource<'_>,
+        draft: &ConversationOperationForwarding<'_>,
+        publication_id: Option<EntityId>,
+    ) -> Result<(), StoreError> {
         let (agent, id, operation) = ids(draft)?;
         operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
             current(&row, agent, draft.target)?;
+            let grant = independent_text::text_grant!(connection, dialect, id, operation);
+            match (grant, publication_id) {
+                (Some(grant), Some(marker))
+                    if grant.publication_id == marker
+                        && grant.execution_id == route._execution_id
+                        && grant.source_snapshot == draft.target.snapshot.as_str()
+                        && grant.native_session_id == draft.target.native_session.as_str() => {}
+                (None, None) => {}
+                _ => return Err(StoreError::Conflict),
+            }
             let previous = delivery!(connection, dialect, operation);
             let Some(previous) = previous else {
                 return if diesel::sql_query(dialect.query(
@@ -1156,7 +1259,13 @@ impl Store {
                 // non-delivery; leave possible attachment forwarding untouched.
                 return Err(StoreError::InvalidTransition);
             }
-            diesel::sql_query(dialect.query("UPDATE conversation_inputs SET queue_state='ERROR' WHERE id=? AND conversation_id=?"))
+            let failure = if publication_id.is_some() {
+                "UPDATE conversation_inputs SET queue_state='ERROR',readiness_waiting=FALSE,wake_predecessor=NULL,consumer_claim_id=NULL,consumer_expires_at=0
+                 WHERE id=? AND conversation_id=? AND queue_state='PENDING'"
+            } else {
+                "UPDATE conversation_inputs SET queue_state='ERROR' WHERE id=? AND conversation_id=?"
+            };
+            diesel::sql_query(dialect.query(failure))
                 .bind::<IdentitySql, _>(operation).bind::<IdentitySql, _>(id).execute(connection).await?;
             Ok(())
         })

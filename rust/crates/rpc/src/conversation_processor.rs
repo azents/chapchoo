@@ -221,6 +221,7 @@ impl ConversationControlProcessor {
                 operation_id: input.receipt.id.clone(),
                 supply: Some(supply),
                 context: Some(context),
+                expires_at: Some(input.receipt.expires_at()),
             };
             if !command_admitted(
                 &self
@@ -306,6 +307,7 @@ impl ConversationControlProcessor {
                                 operation_id: input.receipt.id.clone(),
                                 supply: Some(wire_supply(requested_supply)),
                                 context: Some(context),
+                                expires_at: Some(input.receipt.expires_at()),
                             };
                             if !command_admitted(
                                 &self
@@ -472,6 +474,7 @@ impl ConversationControlProcessor {
             tokio::time::sleep(Duration::from_millis(200)).await;
         };
         let command = wire::InputCommand {
+            publication: None,
             agent_id: input.agent_id.clone(),
             conversation_id: input.receipt.conversation_id.clone(),
             operation_id: input.receipt.id.clone(),
@@ -994,6 +997,7 @@ fn attachment_stage(
 ) -> control::StageInputAttachments {
     control::StageInputAttachments {
         input: Some(wire::InputCommand {
+            publication: None,
             agent_id: draft.agent_id.into(),
             conversation_id: draft.conversation_id.into(),
             operation_id: draft.operation_id.into(),

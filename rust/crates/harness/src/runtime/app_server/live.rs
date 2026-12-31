@@ -1,7 +1,7 @@
 //! Exact, execution-local App Server ingress and operations.
 use super::{
-    Thread, TurnOptions, call, events, forms, initialize, model_catalog, permissions, service_tier,
-    tools, wire,
+    Publication, Thread, TurnOptions, call, events, forms, initialize, model_catalog, permissions,
+    service_tier, tools, wire,
 };
 use crate::{CaptureLog, NativeMcpDeclaration, ProtocolStage, runtime::*};
 use chapchoo_domain::ConversationPermissionMode;
@@ -371,6 +371,7 @@ impl Ingress {
                 if super::voice_capture::is_native_delegation(&frame["params"]["item"]) {
                     return Ok(None);
                 }
+                root.insertions.observe_verified(&self.capture, &frame)?;
                 if matches!(method, "item/started" | "item/completed")
                     && let Some(turn) = frame["params"]["turnId"].as_str()
                 {
@@ -723,7 +724,7 @@ impl LiveThread {
         model: Option<&str>,
         tuning: &chapchoo_domain::ConversationModelTuning,
     ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
-        let pending = self.enqueue_typed_prompt(text, model, tuning, None)?;
+        let pending = self.enqueue_typed_prompt(text, model, tuning, None, None)?;
         Ok(async move { Ok(pending.await?.item) })
     }
 
@@ -733,6 +734,7 @@ impl LiveThread {
         model: Option<&str>,
         tuning: &chapchoo_domain::ConversationModelTuning,
         task: Option<task_guidance::TaskInput<'_>>,
+        grant: Option<(&crate::InputPublication, tokio::time::Instant)>,
     ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
         if model.is_some_and(|id| {
             !self
@@ -782,6 +784,12 @@ impl LiveThread {
                 tier: tuning.speed.map(service_tier),
                 permissions,
                 task,
+                publication: grant.map(|(grant, deadline)| Publication {
+                    capture: &self.connection.ingress.capture,
+                    target: &root.target,
+                    grant,
+                    deadline,
+                }),
             },
         )
     }
@@ -798,20 +806,34 @@ impl LiveThread {
             if turn != Some(expected_turn) {
                 return Err(Error::NotAdmitted);
             }
-            self.thread()
-                .steer_with_task(&root.insertions, expected_turn, text, Some(task))
+            self.thread().steer_with_options(
+                &root.insertions,
+                expected_turn,
+                text,
+                Some(task),
+                None,
+            )
         })
     }
 
     pub(in crate::runtime) fn steering(
         &self,
         text: &ConversationText,
+        grant: Option<(&crate::InputPublication, tokio::time::Instant)>,
     ) -> Result<Option<impl Future<Output = Result<String, Error>> + use<>>, Error> {
         let ingress = &self.connection.ingress;
         let root = ingress.root.get().ok_or(Error::NotAdmitted)?;
         ingress.observations.with_work(|turn| {
             turn.map(|turn| {
-                let pending = self.thread().steer(&root.insertions, turn, text)?;
+                let publication = grant.map(|(grant, deadline)| Publication {
+                    capture: &ingress.capture,
+                    target: &root.target,
+                    grant,
+                    deadline,
+                });
+                let pending = self
+                    .thread()
+                    .steer(&root.insertions, turn, text, publication)?;
                 Ok(async move { Ok(pending.await?.item) })
             })
             .transpose()

@@ -193,6 +193,7 @@ pub mod conversations {
         LiveRequestReport,
         LiveRequestObservation,
         InputCommand,
+        InputPublicationGrant,
         ChatUploadHeader,
         ChatUploadFrame,
         chat_upload_frame::Part,

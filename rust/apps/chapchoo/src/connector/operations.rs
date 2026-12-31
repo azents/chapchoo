@@ -15,12 +15,59 @@ use chapchoo_harness::{
 use chapchoo_protocol::conversations::{
     self as c, connector_capture_client::ConnectorCaptureClient,
 };
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
 pub(super) use voice::VoiceDispatch;
+
+fn operation_deadline(expires_at: Option<i64>) -> Result<tokio::time::Instant, AppError> {
+    const LIMIT_MS: i64 = 300_000;
+    let now = tokio::time::Instant::now();
+    let remaining = match expires_at {
+        Some(expiry) => {
+            let wall_now =
+                i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+            expiry.saturating_sub(wall_now).clamp(0, LIMIT_MS)
+        }
+        None => LIMIT_MS,
+    };
+    Ok(now + Duration::from_millis(u64::try_from(remaining)?))
+}
+
+pub(super) async fn publish_input_insertion(
+    client: &mut ConnectorCaptureClient<Channel>,
+    source: c::CaptureSource,
+    key: &BearerSecret,
+    command: c::InputCommand,
+    publication_id: String,
+    native_item_id: String,
+) -> Result<(), AppError> {
+    let acknowledgement = client
+        .report_input_insertion(request(
+            c::InputInsertionReport {
+                source: Some(source),
+                command: Some(command),
+                publication_id,
+                event: Some(c::input_insertion_report::Event::NativeItemId(
+                    native_item_id,
+                )),
+            },
+            key,
+        )?)
+        .await?
+        .into_inner();
+    if acknowledgement.message_id.is_empty() {
+        return Err("Input insertion acknowledgement is missing its message".into());
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 enum Report {
     Answer(c::AnswerReport),
@@ -157,6 +204,7 @@ impl Operations {
         let Some(setup_route) = self.tools_route.setup_route(&origin) else {
             return Ok(false);
         };
+        let expires_at = operation_deadline(command.expires_at)?;
         let permit = match self.admit(leases::Kind::Setup, &command.operation_id)? {
             Some(permit) => permit,
             None => return Ok(false),
@@ -319,6 +367,7 @@ impl Operations {
                             },
                             authentication,
                             Arc::new(tools),
+                            expires_at,
                         )?;
                         Ok(rx)
                     }
@@ -431,14 +480,16 @@ impl Operations {
         self.tasks.spawn(async move {
             let outcome = async {
                 use chapchoo_harness::{NativeInputObservation, NativePromptAcceptance};
-                let observed = native
-                    .input_observation(command.operation_id.clone(), target.clone())
-                    .await?;
-                if let NativeInputObservation::Known(result) = observed {
-                    return Ok::<_, AppError>(result);
-                }
-                if !matches!(observed, NativeInputObservation::Unseen) {
-                    return Err("Native input outcome remains uncertain".into());
+                if command.publication.is_none() {
+                    let observed = native
+                        .input_observation(command.operation_id.clone(), target.clone())
+                        .await?;
+                    if let NativeInputObservation::Known(result) = observed {
+                        return Ok::<_, AppError>(result);
+                    }
+                    if !matches!(observed, NativeInputObservation::Unseen) {
+                        return Err("Native input outcome remains uncertain".into());
+                    }
                 }
                 let mut admitted_route = current_route
                     .try_snapshot()?
@@ -532,6 +583,31 @@ impl Operations {
                     target,
                     text,
                 };
+                if let Some(publication) = &command.publication {
+                    let dispatch = models.dispatch(
+                        admitted_route.channel.clone(),
+                        admitted_route.source.clone(),
+                        &admitted_route.key,
+                        admitted_route.restore_route.clone(),
+                    )?;
+                    let deadline = operation_deadline(Some(publication.expires_at))?;
+                    ticket.attempting(true);
+                    return Ok(native
+                        .prompt_independently(
+                            operation,
+                            chapchoo_harness::InputPublication {
+                                agent_id: binding.agent_id.clone(),
+                                conversation_id: binding.conversation_id.clone(),
+                                execution_id: binding.execution_id.clone(),
+                                operation_id: command.operation_id.clone(),
+                                marker: publication.id.clone(),
+                            },
+                            binding,
+                            dispatch,
+                            deadline,
+                        )
+                        .await?);
+                }
                 let result = loop {
                     let dispatch = models.dispatch(
                         admitted_route.channel.clone(),
@@ -608,6 +684,44 @@ impl Operations {
                 }
             }
             .await;
+            if let Some(publication) = &command.publication {
+                if let Ok(chapchoo_harness::NativePromptAcceptance::Inserted {
+                    native_message_id,
+                }) = outcome
+                {
+                    if let Ok(Some(route)) = current_route.try_snapshot() {
+                        let mut client = ConnectorCaptureClient::new(route.channel)
+                            .max_decoding_message_size(64 * 1024)
+                            .max_encoding_message_size(64 * 1024);
+                        if publish_input_insertion(
+                            &mut client,
+                            route.source,
+                            &route.key,
+                            command.clone(),
+                            publication.id.clone(),
+                            native_message_id,
+                        )
+                        .await
+                        .is_ok()
+                            && let Some(ticket) = permit.ordering.as_mut()
+                        {
+                            ticket.recorded();
+                        }
+                    }
+                    // The durable journal continues to publish this event
+                    // until its exact acknowledgement, including after reconnect.
+                    return None;
+                }
+                drop(permit.ordering.take());
+                return Some((
+                    Report::Input(c::InputReport {
+                        source: None,
+                        command: Some(command),
+                        result: Some(c::input_report::Result::AttemptError(())),
+                    }),
+                    permit,
+                ));
+            }
             let result = match outcome {
                 Ok(chapchoo_harness::NativePromptAcceptance::Inserted { native_message_id }) => {
                     c::input_report::Result::InsertedNativeMessageId(native_message_id)

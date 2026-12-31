@@ -453,6 +453,7 @@ mod tests {
             connection_id: "connection".into(),
         };
         let input = InputCommand {
+            publication: None,
             agent_id: "agent".into(),
             conversation_id: "chat".into(),
             operation_id: "input".into(),

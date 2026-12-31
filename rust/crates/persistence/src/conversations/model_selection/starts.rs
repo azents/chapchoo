@@ -76,7 +76,32 @@ impl Store {
                     draft
                 );
             }
-            if pending!(connection, dialect, conversation) {
+            #[derive(diesel::QueryableByName)]
+            struct Publication {
+                #[diesel(sql_type = IdentitySql)]
+                publication_id: EntityId,
+            }
+            let publication = diesel::sql_query(dialect.query(
+                "SELECT publication_id FROM conversation_input_text_grants
+                 WHERE conversation_id=? AND operation_id=? AND execution_id=?
+                 AND source_snapshot=? AND native_session_id=?",
+            ))
+            .bind::<IdentitySql, _>(conversation)
+            .bind::<IdentitySql, _>(operation)
+            .bind::<IdentitySql, _>(route._execution_id)
+            .bind::<Text, _>(draft.target.snapshot.as_str())
+            .bind::<Text, _>(draft.target.native_session.as_str())
+            .get_result::<Publication>(connection)
+            .await
+            .optional()?;
+            if let Some(publication) = &publication {
+                let claim = publication
+                    .publication_id
+                    .to_dto(EntityKind::ConversationOperation);
+                crate::conversations::input_queue::require_consumer!(
+                    connection, dialect, operation, &claim
+                );
+            } else if pending!(connection, dialect, conversation) {
                 return Err(StoreError::InvalidTransition);
             }
             let scope = scope!(connection, dialect, conversation);
@@ -104,8 +129,8 @@ impl Store {
             let model_id = current.and_then(|row| row.saved_model_id.clone());
             let inserted = diesel::sql_query(dialect.query(
                 "INSERT INTO conversation_model_starts
-                 (conversation_id,operation_id,source_snapshot,native_session_id,execution_id,launch_operation_id,connection_id,model_id,tuning)
-                 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT (conversation_id,operation_id) DO NOTHING",
+                 (conversation_id,operation_id,source_snapshot,native_session_id,execution_id,launch_operation_id,connection_id,model_id,tuning,independent)
+                 VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT (conversation_id,operation_id) DO NOTHING",
             ))
             .bind::<IdentitySql, _>(conversation)
             .bind::<IdentitySql, _>(operation)
@@ -116,6 +141,7 @@ impl Store {
             .bind::<IdentitySql, _>(connection_id)
             .bind::<Nullable<Text>, _>(&model_id)
             .bind::<Nullable<Text>, _>(retained_tuning)
+            .bind::<diesel::sql_types::Bool, _>(publication.is_some())
             .execute(connection)
             .await?;
             if inserted != 1 {

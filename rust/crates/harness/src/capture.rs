@@ -11,6 +11,10 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+mod input_journal;
+use input_journal::InputJournal;
+pub use input_journal::{InputInsertion, InputInsertionPage, InputPublication};
+
 const MAX_RAW: usize = 16 * 1024 * 1024;
 const MAX_RECORD: usize = MAX_RAW * 2 + 4096;
 
@@ -20,6 +24,7 @@ pub struct CaptureLog(Arc<Shared>);
 struct Shared {
     directory: PathBuf,
     state: Mutex<State>,
+    input_journal: Mutex<Option<InputJournal>>,
     readers: Arc<Semaphore>,
 }
 struct State {
@@ -100,6 +105,7 @@ impl CaptureLog {
                 observed_native: None,
                 failed: false,
             }),
+            input_journal: Mutex::new(None),
             readers: Arc::new(Semaphore::new(2)),
         })))
     }
@@ -165,6 +171,7 @@ impl CaptureLog {
                 observed_native,
                 failed: false,
             }),
+            input_journal: Mutex::new(None),
             readers: Arc::new(Semaphore::new(2)),
         })))
     }
@@ -178,6 +185,73 @@ impl CaptureLog {
                 .map_err(|_| Error::CaptureUnavailable)?
                 .manifest,
         )
+    }
+
+    fn with_input_journal<T>(
+        &self,
+        create: bool,
+        use_journal: impl FnOnce(&mut InputJournal) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        let mut journal = self
+            .0
+            .input_journal
+            .lock()
+            .map_err(|_| Error::CaptureUnavailable)?;
+        if journal.is_none() {
+            if !create
+                && !self
+                    .0
+                    .directory
+                    .join("input-insertions.jsonl")
+                    .try_exists()
+                    .map_err(|_| Error::CaptureUnavailable)?
+            {
+                return Ok(None);
+            }
+            *journal = Some(InputJournal::open(&self.0.directory)?);
+        }
+        use_journal(journal.as_mut().ok_or(Error::CaptureUnavailable)?).map(Some)
+    }
+
+    pub(crate) fn spend_input_publication(
+        &self,
+        target: &crate::NativeTextTarget,
+        publication: InputPublication,
+        expected_turn: Option<&str>,
+    ) -> Result<(), Error> {
+        let source = self.current_boundary()?.ok_or(Error::CaptureUnavailable)?;
+        if source.snapshot != target.snapshot || source.native_session != target.native_session {
+            return Err(Error::CaptureConflict);
+        }
+        self.with_input_journal(true, |journal| journal.spend(publication, expected_turn))?
+            .ok_or(Error::CaptureUnavailable)
+    }
+
+    pub(crate) fn observe_input_insertion(
+        &self,
+        marker: &str,
+        turn: &str,
+        item: &str,
+    ) -> Result<bool, Error> {
+        Ok(self
+            .with_input_journal(false, |journal| journal.observe(marker, turn, item))?
+            .unwrap_or(false))
+    }
+
+    pub fn pending_input_insertions(
+        &self,
+        execution: Option<&str>,
+        after: u64,
+        through: Option<u64>,
+    ) -> Result<InputInsertionPage, Error> {
+        Ok(self
+            .with_input_journal(false, |journal| journal.pending(execution, after, through))?
+            .unwrap_or_default())
+    }
+
+    pub fn acknowledge_input_insertion(&self, insertion: &InputInsertion) -> Result<(), Error> {
+        self.with_input_journal(false, |journal| journal.acknowledge(insertion))?
+            .ok_or(Error::OperationConflict)
     }
     pub(crate) fn belongs_to(&self, storage: &NativeStorage) -> bool {
         self.0.directory == storage.capture_root().join("current")

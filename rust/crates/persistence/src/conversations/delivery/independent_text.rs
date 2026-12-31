@@ -22,6 +22,23 @@ macro_rules! has_grant {
 }
 pub(super) use has_grant;
 
+macro_rules! text_grant {
+    ($connection:expr, $dialect:expr, $conversation:expr, $operation:expr) => {{
+        diesel::sql_query($dialect.query(
+            "SELECT g.publication_id,g.execution_id,g.source_snapshot,g.native_session_id,
+                    g.request_id,g.accepted_at,(g.first_message_id IS NULL) AS awaiting_first_result
+             FROM conversation_input_text_grants g
+             WHERE g.conversation_id=? AND g.operation_id=?",
+        ))
+        .bind::<IdentitySql, _>($conversation)
+        .bind::<IdentitySql, _>($operation)
+        .get_result::<TextGrant>($connection)
+        .await
+        .optional()?
+    }};
+}
+pub(super) use text_grant;
+
 impl Store {
     /// Commit the exact producer event, its receipt and matching request closure
     /// together. The grant outlives the outgoing row and retains the original
@@ -52,19 +69,8 @@ impl Store {
             if row.agent_id != agent {
                 return Err(StoreError::NotFound);
             }
-            let grant = diesel::sql_query(dialect.query(
-                "SELECT g.publication_id,g.execution_id,g.source_snapshot,g.native_session_id,
-                        g.request_id,g.accepted_at,
-                        (g.first_message_id IS NULL) AS awaiting_first_result
-                 FROM conversation_input_text_grants g
-                 WHERE g.conversation_id=? AND g.operation_id=?",
-            ))
-            .bind::<IdentitySql, _>(conversation)
-            .bind::<IdentitySql, _>(operation_id)
-            .get_result::<TextGrant>(connection)
-            .await
-            .optional()?
-            .ok_or(StoreError::NotFound)?;
+            let grant = text_grant!(connection, dialect, conversation, operation_id)
+                .ok_or(StoreError::NotFound)?;
             if grant.publication_id != publication_id
                 || grant.execution_id != route._execution_id
                 || grant.source_snapshot != snapshot
@@ -151,6 +157,19 @@ impl Store {
                 .bind::<IdentitySql, _>(message)
                 .bind::<IdentitySql, _>(conversation)
                 .bind::<IdentitySql, _>(operation_id)
+                .execute(connection)
+                .await?;
+                diesel::sql_query(dialect.query(
+                    "UPDATE conversation_model_starts SET settlement='INSERTED',native_message_id=?
+                     WHERE conversation_id=? AND operation_id=? AND execution_id=?
+                       AND source_snapshot=? AND native_session_id=? AND settlement IS NULL",
+                ))
+                .bind::<Text, _>(event_id)
+                .bind::<IdentitySql, _>(conversation)
+                .bind::<IdentitySql, _>(operation_id)
+                .bind::<IdentitySql, _>(route._execution_id)
+                .bind::<Text, _>(snapshot)
+                .bind::<Text, _>(session)
                 .execute(connection)
                 .await?;
             }

@@ -89,7 +89,9 @@ fn state(storage: NativeStorage) -> Result<State, Error> {
         answers: AnswerRegistry::default(),
         credential_write: None,
         project_write: None,
+        preparing_tools: None,
         pending_tools: None,
+        expired_setup_cleanup: None,
         cleanup_errors: Vec::new(),
     })
 }
@@ -217,11 +219,13 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
     let first_route = crate::ContinuationRouteLease::open();
     let original_child = state.live.as_ref().and_then(|live| live.child.id());
     assert!(original_child.is_some());
+    let expires_at = tokio::time::Instant::now() + Duration::from_secs(300);
     let ready = state
         .setup(
             setup.clone(),
             provider.clone(),
             Arc::new(ReuseTools(first_route.route(), "first-route")),
+            expires_at,
         )
         .await?;
     if let NativeSetupObservation::Failed(failure) = ready {
@@ -249,7 +253,8 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
             .setup(
                 setup,
                 provider.clone(),
-                Arc::new(ReuseTools(next.route(), "next-route"))
+                Arc::new(ReuseTools(next.route(), "next-route")),
+                expires_at,
             )
             .await?,
         NativeSetupObservation::Ready(target)
@@ -269,6 +274,7 @@ async fn already_live_setup_preserves_applied_credentials_without_calling_new_pr
             provider.clone(),
             crate::server_tools::unused_tools(),
             StartConfiguration {
+                expires_at,
                 scope: &crate::NativeToolScope {
                     agent_id: binding.agent_id.clone(),
                     conversation_id: binding.conversation_id.clone(),

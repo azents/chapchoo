@@ -251,15 +251,17 @@ impl NativeModelAuthority for Authority {
         start: &'a NativeModelStart,
         observed: NativeModelObservation,
         capable: bool,
+        independent: bool,
     ) -> NativeModelFuture<'a> {
         Box::pin(async move {
             let mut client = client(self.channel.clone());
-            // A known outcome is flushed before trying another reservation;
-            // transport loss can never clear a pending Control reservation.
-            self.reports
-                .flush(self.channel.clone(), &self.origin, &self.key)
-                .await
-                .map_err(|_| Error::DeliveryUncertain)?;
+            if !independent {
+                // Legacy starts share the conversation's reservation fence.
+                self.reports
+                    .flush(self.channel.clone(), &self.origin, &self.key)
+                    .await
+                    .map_err(|_| Error::DeliveryUncertain)?;
+            }
             observe(
                 &mut client,
                 &self.origin,

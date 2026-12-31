@@ -1,5 +1,6 @@
 //! Coalesced captured-copy synchronization and live ending reporting.
 mod endings;
+mod input_results;
 mod live;
 mod task_dispatch;
 mod task_review;
@@ -21,6 +22,8 @@ pub(super) struct CaptureSync {
     endings: Arc<tokio::sync::Mutex<endings::Delivery>>,
     tasks: JoinSet<Result<(), AppError>>,
     review: JoinSet<Result<(), AppError>>,
+    input_results: JoinSet<Result<input_results::Cursor, AppError>>,
+    input_cursor: input_results::Cursor,
     sample_sequence: i64,
     pub(super) restart: Option<Arc<std::sync::Mutex<Option<String>>>>,
     stop: CancellationToken,
@@ -40,6 +43,8 @@ impl CaptureSync {
             ))),
             tasks: JoinSet::new(),
             review: JoinSet::new(),
+            input_results: JoinSet::new(),
+            input_cursor: input_results::Cursor::default(),
             sample_sequence: 0,
             restart: None,
             stop: CancellationToken::new(),
@@ -64,6 +69,25 @@ impl CaptureSync {
             if result?.is_err() {
                 tracing::debug!("Task review could not report its disposition");
             }
+        }
+        while let Some(result) = self.input_results.try_join_next() {
+            match result? {
+                Ok(cursor) => self.input_cursor = cursor,
+                Err(_) => {
+                    tracing::debug!("Native input result replay will resume from retained evidence")
+                }
+            }
+        }
+        if self.input_results.is_empty() && self.input_cursor.may_retry(tokio::time::Instant::now())
+        {
+            self.input_results.spawn(input_results::advance(
+                self.native.clone(),
+                channel.clone(),
+                origin.clone(),
+                BearerSecret::parse(key.expose().to_owned())?,
+                self.stop.clone(),
+                std::mem::take(&mut self.input_cursor),
+            ));
         }
         if self.review.is_empty() {
             self.review.spawn(task_review::advance(
@@ -161,6 +185,11 @@ impl CaptureSync {
             }
         }
         while let Some(completed) = self.review.join_next().await {
+            if let Err(error) = completed {
+                result = crate::completion::complete(result, Err(error.into()));
+            }
+        }
+        while let Some(completed) = self.input_results.join_next().await {
             if let Err(error) = completed {
                 result = crate::completion::complete(result, Err(error.into()));
             }

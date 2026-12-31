@@ -39,6 +39,7 @@ pub trait NativeModelAuthority: Send + Sync {
         start: &'a NativeModelStart,
         observed: NativeModelObservation,
         capable: bool,
+        independent: bool,
     ) -> NativeModelFuture<'a>;
     fn check_task<'a>(
         &'a self,
@@ -131,6 +132,21 @@ pub(super) async fn prompt_with_task(
     dispatch: Option<&NativeModelDispatch>,
     task: Option<task_guidance::TaskInput<'_>>,
 ) -> Result<NativePromptAcceptance, Error> {
+    enqueue_prompt(live, kind, operation_id, text, dispatch, task, None)
+        .await?
+        .await
+}
+
+/// Keep the reservation and publication fence separate from the SDK waiter.
+pub(super) async fn enqueue_prompt(
+    live: &Live,
+    kind: PromptKind<'_>,
+    operation_id: &str,
+    text: &ConversationText,
+    dispatch: Option<&NativeModelDispatch>,
+    task: Option<task_guidance::TaskInput<'_>>,
+    grant: Option<(&crate::InputPublication, tokio::time::Instant)>,
+) -> Result<impl Future<Output = Result<NativePromptAcceptance, Error>> + Send + use<>, Error> {
     let session = live.session.as_ref().ok_or(Error::NotAdmitted)?;
     let observations = &live.observations;
     let direct = matches!(session, Session::AppServer(_));
@@ -160,7 +176,11 @@ pub(super) async fn prompt_with_task(
             start: &start,
             unsent: true,
         });
-        match dispatch.authority.reserve(&start, observed, vetted).await? {
+        match dispatch
+            .authority
+            .reserve(&start, observed, vetted, grant.is_some())
+            .await?
+        {
             NativeModelReservation::Ungoverned => {
                 if let Some(before) = &mut before {
                     before.unsent = false;
@@ -212,8 +232,13 @@ pub(super) async fn prompt_with_task(
     }
     let mut publish = || {
         observations.publish_model_prompt(&kind, reserved || task.is_some(), || {
-            let pending =
-                session.enqueue_input(text, model_for_turn.as_deref(), &tuning_for_turn, task)?;
+            let pending = session.enqueue_input(
+                text,
+                model_for_turn.as_deref(),
+                &tuning_for_turn,
+                task,
+                grant,
+            )?;
             if let Some(before) = &mut before {
                 before.unsent = false;
             }
@@ -231,24 +256,29 @@ pub(super) async fn prompt_with_task(
             error
         }
     })?;
-    let native_message_id = match pending.await {
-        Err(Error::NotAdmitted) if task.is_some() && reserved => {
-            if let Some(before) = &mut before {
-                before.unsent = true;
+    drop(before);
+    let authority = dispatch
+        .filter(|_| reserved && grant.is_none())
+        .map(|dispatch| dispatch.authority.clone());
+    let task = task.is_some();
+    Ok(async move {
+        let native_message_id = match pending.await {
+            Err(Error::NotAdmitted) if task => {
+                if let Some(authority) = authority {
+                    authority.retain(&start, NativeModelStartOutcome::NotPublished);
+                }
+                return Err(Error::NotAdmitted);
             }
-            return Err(Error::NotAdmitted);
+            outcome => outcome?,
+        };
+        if let Some(authority) = authority {
+            authority.retain(
+                &start,
+                NativeModelStartOutcome::Inserted(native_message_id.clone()),
+            );
         }
-        outcome => outcome?,
-    };
-    // Settle the ordering fence on exact insertion, not on which turn the
-    // harness used or whether it performed inference.
-    if reserved && let Some(dispatch) = dispatch {
-        dispatch.authority.retain(
-            &start,
-            NativeModelStartOutcome::Inserted(native_message_id.clone()),
-        );
-    }
-    Ok(NativePromptAcceptance::Inserted { native_message_id })
+        Ok(NativePromptAcceptance::Inserted { native_message_id })
+    })
 }
 
 fn after_admission(error: Error) -> Error {

@@ -382,14 +382,32 @@ new execution or certify actual model use. A config acknowledgement,
 foreground change or missing receipt alone does not close the fence or
 authorize another publication.
 
+An independent text command carries its exact publication grant and
+original deadline. For the App Server path, the owner persists the
+marker before enqueueing a start or steer. The SDK waiter runs outside
+the actor's publication lane. Root user-item events with the marker
+are journaled even after the waiter closes. The Connector drains a
+bounded page and retains each event until an event-specific Chat
+acknowledgement. Reopening the capture restores pending observations
+and spent markers. [Ordinary owner dispatch](conversation-storage.md#independent-chat-receipts)
+still selects legacy grants.
+
 ## Retained captured source
 
 The [default-project refresh](agent-instructions.md) qualifies Setup by exact
 selected source originals and catalogue. Changed configuration waits for owned
 standard live work and external effects, then uses fallible whole-owner retirement,
 atomic project publication and exact same-context Resume. Root Idle and metadata
-snapshots alone are not complete work evidence. The bounded deferred setup owner
-continues to handle observation, answer and Stop commands while waiting.
+snapshots alone are not complete work evidence. A connection startup
+generation expires five minutes after its original database admission.
+Redispatch and replacement observers use the original deadline. At
+expiry the actor releases deferred observers and drops the unstarted
+setup, retaining any actual live work and tool ownership. A generation
+that reached native admission retains possible launch evidence. An
+expired generation's exact pre-launch rejection can settle that evidence.
+The store rejects readiness for an expired generation.
+The actor continues to handle observation, answer and Stop commands
+while an unstarted generation waits.
 
 A live Codex thread can confirm readiness on a replacement Connector
 connection while idle or during an active turn. The actor checks the exact snapshot, native

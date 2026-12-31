@@ -41,6 +41,7 @@ pub(super) async fn exercise(
     let pickup = c::AttachmentPickupRequest {
         source: Some(context.source.clone()),
         operation: Some(c::InputCommand {
+            publication: None,
             agent_id: authority.agent_id.clone(),
             conversation_id: authority.conversation_id.clone(),
             operation_id: authority.input_id.clone(),

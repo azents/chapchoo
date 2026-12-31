@@ -1262,6 +1262,12 @@ fn sqlite_agent_task_storage() -> Result<(), TestError> {
         connection
             .revert_last_migration(SQLITE_MIGRATIONS)?
             .to_string(),
+        "00000000000070"
+    );
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
         "00000000000069"
     );
     assert_eq!(
@@ -1317,6 +1323,12 @@ fn sqlite_agent_task_storage() -> Result<(), TestError> {
     runtime.block_on(exercise_execution(&store, &fixture, |sql| {
         connection.batch_execute(sql).map_err(Into::into)
     }))?;
+    assert_eq!(
+        connection
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000070"
+    );
     assert_eq!(
         connection
             .revert_last_migration(SQLITE_MIGRATIONS)?
@@ -1402,6 +1414,12 @@ fn postgres_agent_task_storage() -> Result<(), TestError> {
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)?
                 .to_string(),
+            "00000000000070"
+        );
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
             "00000000000069"
         );
         assert_eq!(
@@ -1461,6 +1479,12 @@ fn postgres_agent_task_storage() -> Result<(), TestError> {
         runtime.block_on(exercise_execution(&store, &fixture, |sql| {
             tokio::task::block_in_place(|| connection.batch_execute(sql).map_err(Into::into))
         }))?;
+        assert_eq!(
+            connection
+                .revert_last_migration(POSTGRES_MIGRATIONS)?
+                .to_string(),
+            "00000000000070"
+        );
         assert_eq!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)?
