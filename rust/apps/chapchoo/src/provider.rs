@@ -484,16 +484,26 @@ async fn connected(
                     Some(wire::control_frame::Payload::Heartbeat(value)) if value.connection_id==connected.connection_id=>acknowledged=tokio::time::Instant::now(),
                     Some(wire::control_frame::Payload::Provider(command))=>{
                         if command.remaining_ms==0||command.identity.as_ref().is_none_or(|id|id.connection_id!=connected.connection_id){continue;}
-                        let control=Control{auth:auth.clone(),source:source.clone(),key:BearerSecret::parse(key.expose().to_owned())?,sender:sender.clone()};
-                        if effects.active(){control.reply(&command,wire::CommandOutcome::NotStarted,false).await?;continue;}
+                        if effects.active() {
+                            sender.try_send(Control::result(&command, wire::CommandOutcome::NotStarted, false))?;
+                            continue;
+                        }
                         // The task, not this call or stream, owns its permit. Its
                         // original identity makes late replies harmless after reconnect.
+                        let control = Control {
+                            auth: auth.clone(),
+                            source: source.clone(),
+                            key: BearerSecret::parse(key.expose().to_owned())?,
+                        };
                         let adapter=adapter.clone();
-                        let _waiter=effects.start(async move {
+                        let result_sender = sender.clone();
+                        effects.start_with_completion(async move {
                             match adapter.as_ref() {
                                 Adapter::Kubernetes(adapter)=>Worker{control,adapter:adapter.clone(),execution_terminal:false,preparation_retry_safe:false}.execute(command).await,
                                 Adapter::Docker(adapter)=>docker_worker::Worker{control,adapter:adapter.clone(),preparation_retry_safe:false}.execute(command).await,
                             }
+                        }, move |result| {
+                            let _ = result_sender.try_send(result);
                         })?;
                     }
                     Some(wire::control_frame::Payload::Cancel(_))=>{},
@@ -523,16 +533,7 @@ impl Worker {
     ) -> Result<(), AppError> {
         self.control.report(context, resources, fact, cleanup).await
     }
-    async fn reply(
-        &self,
-        command: &wire::ProviderCommand,
-        outcome: wire::CommandOutcome,
-    ) -> Result<(), AppError> {
-        self.control
-            .reply(command, outcome, self.execution_terminal)
-            .await
-    }
-    async fn execute(mut self, mut command: wire::ProviderCommand) {
+    async fn execute(mut self, mut command: wire::ProviderCommand) -> wire::ProviderFrame {
         let result = self.perform(&mut command).await;
         let outcome = match result {
             Ok(()) => wire::CommandOutcome::Completed,
@@ -582,16 +583,16 @@ impl Worker {
                 }
             }
         };
-        if self.reply(&command, outcome).await.is_ok() && outcome == wire::CommandOutcome::Completed
-        {
-            // This follows ordinary lifecycle reporting and command reply.
-            // A failed sample is not a failed lifecycle command.
+        if outcome == wire::CommandOutcome::Completed {
+            // Keep the optional SDK read within this task's permit. Control can
+            // issue a follow-up command as soon as it receives the result.
             let _ = tokio::time::timeout(
                 Duration::from_millis(700),
                 self.try_report_saved_mount(&command),
             )
             .await;
         }
+        Control::result(&command, outcome, self.execution_terminal)
     }
     async fn try_report_saved_mount(&mut self, command: &wire::ProviderCommand) {
         use wire::{ResourceKind, provider_command::Operation};

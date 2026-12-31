@@ -4,7 +4,6 @@ pub(super) struct Control {
     pub auth: ProviderAuthenticationClient<Channel>,
     pub source: wire::ProviderConnectionCheck,
     pub key: BearerSecret,
-    pub sender: mpsc::Sender<wire::ProviderFrame>,
 }
 impl Control {
     pub async fn check(
@@ -71,13 +70,12 @@ impl Control {
         Ok(())
     }
 
-    pub async fn reply(
-        &self,
+    pub fn result(
         command: &wire::ProviderCommand,
         outcome: wire::CommandOutcome,
         terminal: bool,
-    ) -> Result<(), AppError> {
-        self.sender.try_send(wire::ProviderFrame {
+    ) -> wire::ProviderFrame {
+        wire::ProviderFrame {
             payload: Some(wire::provider_frame::Payload::Result(
                 wire::ProviderResult {
                     identity: command.identity.clone(),
@@ -88,7 +86,6 @@ impl Control {
                     execution_terminal: terminal,
                 },
             )),
-        })?;
-        Ok(())
+        }
     }
 }

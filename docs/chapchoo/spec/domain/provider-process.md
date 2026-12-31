@@ -42,6 +42,10 @@ One `Effects` owner survives stream replacement and caller cancellation. A
 started SDK task retains the lifecycle permit until it actually ends, including
 when its result waiter is gone. Each task captures its original connection and
 request identities; a later connection does not adopt its calls or reports.
+The task completes its bounded saved-mount observation and releases lifecycle
+capacity before publishing the command result. An optional mount sample failure
+does not change the command outcome. Control may issue the next command as soon
+as it receives the result.
 Every completed Provider loop exit, including a propagated error, awaits the same
 SDK task owner's drain. Signal-triggered shutdown retains the command's existing
 120-second outer budget; an operational-error drain introduces no new timeout.

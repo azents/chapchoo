@@ -56,7 +56,7 @@ fn present(resource: wire::ManagedResource) -> wire::ResourceEvidence {
     })
 }
 impl Worker {
-    pub async fn execute(mut self, mut command: wire::ProviderCommand) {
+    pub async fn execute(mut self, mut command: wire::ProviderCommand) -> wire::ProviderFrame {
         let result = self.perform(&mut command).await;
         let outcome = match result {
             Ok(()) => wire::CommandOutcome::Completed,
@@ -109,7 +109,7 @@ impl Worker {
                 }
             }
         };
-        let _ = self.control.reply(&command, outcome, false).await;
+        Control::result(&command, outcome, false)
     }
     async fn perform(&mut self, command: &mut wire::ProviderCommand) -> Result<(), AppError> {
         let admission = self.control.check(command).await?;

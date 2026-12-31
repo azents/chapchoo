@@ -1,9 +1,8 @@
 //! SDK task ownership is independent of a call waiter and stream incarnation.
 use std::{future::Future, sync::Arc};
-use tokio::{
-    sync::{Semaphore, oneshot},
-    task::JoinSet,
-};
+#[cfg(test)]
+use tokio::sync::oneshot;
+use tokio::{sync::Semaphore, task::JoinSet};
 
 #[derive(thiserror::Error)]
 pub enum EffectError {
@@ -60,22 +59,36 @@ impl Effects {
     pub fn active(&self) -> bool {
         self.permit.available_permits() == 0
     }
-    pub fn start<F, T>(&mut self, effect: F) -> Result<oneshot::Receiver<T>, EffectError>
+    pub fn start_with_completion<F, T>(
+        &mut self,
+        effect: F,
+        complete: impl FnOnce(T) + Send + 'static,
+    ) -> Result<(), EffectError>
     where
         F: Future<Output = T> + Send + 'static,
-        T: Send + 'static,
     {
         let permit = self
             .permit
             .clone()
             .try_acquire_owned()
             .map_err(|_| EffectError::Busy)?;
-        let (sender, receiver) = oneshot::channel();
         self.tasks.spawn(async move {
-            let _permit = permit;
             let result = effect.await;
-            let _ = sender.send(result);
+            drop(permit);
+            complete(result);
         });
+        Ok(())
+    }
+    #[cfg(test)]
+    pub fn start<F, T>(&mut self, effect: F) -> Result<oneshot::Receiver<T>, EffectError>
+    where
+        F: Future<Output = T> + Send + 'static,
+        T: Send + 'static,
+    {
+        let (sender, receiver) = oneshot::channel();
+        self.start_with_completion(effect, move |result| {
+            let _ = sender.send(result);
+        })?;
         Ok(receiver)
     }
     pub fn reap_completed(&mut self) -> Result<(), EffectError> {
@@ -106,6 +119,21 @@ impl Effects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn completion_can_trigger_a_follow_up_effect() -> Result<(), Box<dyn std::error::Error>> {
+        let mut effects = Effects::new();
+        let permit = effects.permit.clone();
+        let (complete, completion) = oneshot::channel();
+        effects.start_with_completion(async {}, move |()| {
+            let _ = complete.send(permit.available_permits());
+        })?;
+        assert_eq!(completion.await?, 1);
+        assert_eq!(effects.start(async { 7 })?.await?, 7);
+        effects.drain().await?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn cancelled_drain_keeps_all_collected_join_failures_until_reentry()
     -> Result<(), Box<dyn std::error::Error>> {
