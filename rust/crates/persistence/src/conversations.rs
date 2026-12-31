@@ -121,7 +121,7 @@ pub use delivery::{
     AttachmentForwardingStage, AttachmentPickupCompletion, ConversationDeliveryTarget,
     ConversationForwardingAdmission, ConversationForwardingGrant, ConversationInputChunk,
     ConversationInputDelivery, ConversationInputOutcome, ConversationInputReportAcknowledgement,
-    ConversationOperationForwarding, PickedUpOriginal,
+    ConversationOperationForwarding, IndependentTextInsertion, NativeInputEvent, PickedUpOriginal,
 };
 pub use external_mcp::{
     BoundExternalMcpTarget, GitHubConnectionIdentity, McpAppliedScope, McpExecutionScope,

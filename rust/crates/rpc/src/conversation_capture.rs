@@ -402,6 +402,12 @@ impl ConnectorCapture for ConversationCaptureServices {
     ) -> Result<Response<wire::InputReportAcknowledgement>, Status> {
         input::report(self, request).await
     }
+    async fn report_input_insertion(
+        &self,
+        request: Request<wire::InputInsertionReport>,
+    ) -> Result<Response<wire::InputInsertionReceipt>, Status> {
+        input::report_insertion(self, request).await
+    }
     async fn check_setup(
         &self,
         request: Request<wire::SetupCheck>,

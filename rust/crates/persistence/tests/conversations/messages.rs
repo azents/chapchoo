@@ -863,6 +863,10 @@ macro_rules! verify_notification_baseline {
         retire_synthetic_request_keys($connection)?;
         assert_eq!(
             $connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000069"
+        );
+        assert_eq!(
+            $connection.revert_last_migration($migrations)?.to_string(),
             "00000000000068"
         );
         assert_eq!(

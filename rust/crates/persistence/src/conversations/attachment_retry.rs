@@ -424,7 +424,7 @@ impl Store {
             if deleted != 1 {
                 return Err(StoreError::Integrity);
             }
-            super::work::accept_reply_work!(connection, dialect, conversation, now);
+            super::work::accept_reply_work!(connection, dialect, conversation, id, now);
             Ok(ConversationInputAdmission::Accepted(
                 ConversationInputReceipt {
                     id: id.to_dto(EntityKind::ConversationOperation),

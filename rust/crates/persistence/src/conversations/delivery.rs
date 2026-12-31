@@ -1,6 +1,7 @@
 //! Durable evidence gates native forwarding; lookup never grants a second effect.
 
 use super::*;
+mod independent_text;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConversationDeliveryTarget {
@@ -37,6 +38,20 @@ pub struct ConversationOperationForwarding<'a> {
     pub conversation_id: &'a str,
     pub operation_id: &'a str,
     pub target: &'a ConversationDeliveryTarget,
+}
+/// Stable identity assigned before the producer reports a verified insertion.
+pub enum NativeInputEvent<'a> {
+    Item(&'a str),
+    JournalEntry(&'a str),
+}
+pub struct IndependentTextInsertion<'a> {
+    pub publication_id: &'a str,
+    pub event: NativeInputEvent<'a>,
+}
+enum ForwardingKind<'a> {
+    LegacyText,
+    IndependentText,
+    Attachment(&'a AttachmentForwardingStage<'a>),
 }
 pub struct ConversationInputChunk {
     pub bytes: Vec<u8>,
@@ -86,6 +101,8 @@ safe_debug!(
     ConversationForwardingGrant,
     ConversationOperationForwarding<'_>,
     ConversationInputChunk,
+    NativeInputEvent<'_>,
+    IndependentTextInsertion<'_>,
     AttachmentPickupCompletion<'_>,
     PickedUpOriginal<'_>,
     AttachmentForwardingStage<'_>
@@ -151,6 +168,31 @@ struct RetainedPickup {
     pickup_key: Option<String>,
     #[diesel(sql_type=Nullable<Text>)]
     native_message_id: Option<String>,
+}
+#[derive(diesel::QueryableByName)]
+struct TextGrant {
+    #[diesel(sql_type=IdentitySql)]
+    publication_id: EntityId,
+    #[diesel(sql_type=IdentitySql)]
+    execution_id: EntityId,
+    #[diesel(sql_type=Text)]
+    source_snapshot: String,
+    #[diesel(sql_type=Text)]
+    native_session_id: String,
+    #[diesel(sql_type=Text)]
+    request_id: String,
+    #[diesel(sql_type=BigInt)]
+    accepted_at: i64,
+    #[diesel(sql_type=diesel::sql_types::Bool)]
+    awaiting_first_result: bool,
+}
+
+#[derive(diesel::QueryableByName)]
+struct InputResultRow {
+    #[diesel(sql_type=IdentitySql)]
+    operation_id: EntityId,
+    #[diesel(sql_type=IdentitySql)]
+    message_id: EntityId,
 }
 #[derive(diesel::QueryableByName)]
 struct RetainedOriginal {
@@ -421,7 +463,7 @@ impl Store {
             expected,
             draft,
             claim_id,
-            None,
+            ForwardingKind::LegacyText,
         )
         .await
     }
@@ -439,7 +481,27 @@ impl Store {
             expected,
             draft,
             &authority.claim_id,
-            None,
+            ForwardingKind::LegacyText,
+        )
+        .await
+    }
+    /// The claim ID becomes the stable publication marker at this boundary.
+    /// Callers must negotiate independent result support before selecting it.
+    pub async fn queued_begin_independent_text_forwarding(
+        &self,
+        authority: &ConversationInputAuthority,
+        expected: &crate::ResolvedRoute,
+        draft: &ConversationOperationForwarding<'_>,
+    ) -> Result<ConversationForwardingAdmission, StoreError> {
+        if authority.input_id != draft.operation_id {
+            return Err(StoreError::InvalidInput);
+        }
+        self.begin_conversation_input_forwarding_for(
+            super::authority::OwnerAuthority::Queued(authority),
+            expected,
+            draft,
+            &authority.claim_id,
+            ForwardingKind::IndependentText,
         )
         .await
     }
@@ -460,7 +522,7 @@ impl Store {
             expected,
             draft,
             &authority.claim_id,
-            Some(stage),
+            ForwardingKind::Attachment(stage),
         )
         .await
     }
@@ -470,7 +532,7 @@ impl Store {
         expected: &crate::ResolvedRoute,
         draft: &ConversationOperationForwarding<'_>,
         claim_id: &str,
-        stage: Option<&AttachmentForwardingStage<'_>>,
+        kind: ForwardingKind<'_>,
     ) -> Result<ConversationForwardingAdmission, StoreError> {
         let (agent, id, operation_id) = ids(draft)?;
         operation!(self, notify Conversation(draft.conversation_id), |connection, dialect| {
@@ -490,7 +552,7 @@ impl Store {
             current(&row, agent, draft.target)?;
             let input = input!(connection, dialect, id, operation_id).reference()?;
             let execution = route._execution_id.to_dto(EntityKind::Execution);
-            let stage_key = if let Some(stage) = stage {
+            let stage_key = if let ForwardingKind::Attachment(stage) = kind {
                 if !stage.verification.matches_stage(stage.call_id)
                     || !stage.verification.binds(
                         draft,
@@ -620,7 +682,7 @@ impl Store {
                 return Err(StoreError::Conflict);
             }
             super::input_queue::require_consumer!(connection, dialect, operation_id, claim_id);
-            if let Some(stage) = stage {
+            if let ForwardingKind::Attachment(stage) = kind {
                 if stage.require_live_hosted_mount {
                     crate::kubernetes_mounts::require_live_hosted_mount!(
                         connection,
@@ -640,6 +702,28 @@ impl Store {
                 }
             }
             super::input_queue::require_consumer!(connection,dialect,operation_id,claim_id);
+            if matches!(kind, ForwardingKind::IndependentText) {
+                let publication_id = EntityId::from_dto(EntityKind::ConversationOperation, claim_id)?;
+                let inserted = diesel::sql_query(dialect.query(
+                    "INSERT INTO conversation_input_text_grants(
+                        conversation_id,operation_id,publication_id,execution_id,source_snapshot,
+                        native_session_id,request_id,accepted_at,reply_work_key,submitted_text
+                     )
+                     SELECT conversation_id,id,?,?,?,?,request_id,accepted_at,reply_work_key,submitted_text
+                     FROM conversation_inputs WHERE conversation_id=? AND id=?",
+                ))
+                .bind::<IdentitySql,_>(publication_id)
+                .bind::<IdentitySql,_>(route._execution_id)
+                .bind::<Text,_>(draft.target.snapshot.as_str())
+                .bind::<Text,_>(draft.target.native_session.as_str())
+                .bind::<IdentitySql,_>(id)
+                .bind::<IdentitySql,_>(operation_id)
+                .execute(connection)
+                .await?;
+                if inserted != 1 {
+                    return Err(StoreError::Integrity);
+                }
+            }
             diesel::sql_query(dialect.query("INSERT INTO conversation_input_delivery(operation_id,execution_id,source_snapshot,native_session_id,delivery_state,attachment_pickup_key) VALUES(?,?,?,?,'POSSIBLE',?)"))
                 .bind::<IdentitySql,_>(operation_id).bind::<IdentitySql,_>(route._execution_id)
                 .bind::<Text,_>(draft.target.snapshot.as_str()).bind::<Text,_>(draft.target.native_session.as_str())
@@ -737,6 +821,9 @@ impl Store {
             let row = super::records::source_conversation!(connection, dialect, source, id);
             let route = connector!(connection, dialect, source);
             current(&row, agent, draft.target)?;
+            if independent_text::has_grant!(connection, dialect, id, operation_id) {
+                return Err(StoreError::InvalidTransition);
+            }
             let pending = diesel::sql_query(dialect.query(
                 "SELECT id,conversation_id,request_id,target_snapshot,accepted_at FROM conversation_inputs WHERE id=? AND conversation_id=?",
             ))
@@ -813,8 +900,9 @@ impl Store {
                     n: i64,
                 }
                 let existing = diesel::sql_query(dialect.query(
-                    "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_messages WHERE source_input_id=?",
+                    "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_messages WHERE conversation_id=? AND source_input_id=?",
                 ))
+                .bind::<IdentitySql, _>(id)
                 .bind::<IdentitySql, _>(operation_id)
                 .get_result::<ExistingMessage>(connection)
                 .await?;

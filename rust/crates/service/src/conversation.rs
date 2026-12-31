@@ -438,6 +438,17 @@ impl ConversationService {
             .complete_attachment_pickup(source, draft, report)
             .await?)
     }
+    pub async fn report_independent_text_insertion(
+        &self,
+        source: &ConnectorSource<'_>,
+        draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
+        insertion: chapchoo_persistence::IndependentTextInsertion<'_>,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .record_independent_text_insertion(source, draft, insertion)
+            .await?)
+    }
     pub async fn report_input_attempt_error(
         &self,
         source: &ConnectorSource<'_>,

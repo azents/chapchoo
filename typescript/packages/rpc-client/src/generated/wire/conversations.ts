@@ -1356,6 +1356,18 @@ export interface InputReport {
   attemptError?: Empty | undefined;
 }
 
+export interface InputInsertionReport {
+  source: CaptureSource | undefined;
+  command: InputCommand | undefined;
+  publicationId: string;
+  nativeItemId?: string | undefined;
+  journalEntryId?: string | undefined;
+}
+
+export interface InputInsertionReceipt {
+  messageId: string;
+}
+
 export interface AttachmentPickupReport {
   pickup: AttachmentPickupRequest | undefined;
   stageCallId: string;
@@ -16365,6 +16377,174 @@ export const InputReport: MessageFns<InputReport> = {
     message.attemptError = (object.attemptError !== undefined && object.attemptError !== null)
       ? Empty.fromPartial(object.attemptError)
       : undefined;
+    return message;
+  },
+};
+
+function createBaseInputInsertionReport(): InputInsertionReport {
+  return {
+    source: undefined,
+    command: undefined,
+    publicationId: "",
+    nativeItemId: undefined,
+    journalEntryId: undefined,
+  };
+}
+
+export const InputInsertionReport: MessageFns<InputInsertionReport> = {
+  encode(message: InputInsertionReport, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      CaptureSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.command !== undefined) {
+      InputCommand.encode(message.command, writer.uint32(18).fork()).join();
+    }
+    if (message.publicationId !== "") {
+      writer.uint32(26).string(message.publicationId);
+    }
+    if (message.nativeItemId !== undefined) {
+      writer.uint32(34).string(message.nativeItemId);
+    }
+    if (message.journalEntryId !== undefined) {
+      writer.uint32(42).string(message.journalEntryId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InputInsertionReport {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInputInsertionReport();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = CaptureSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.command = InputCommand.decode(reader, reader.uint32());
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.publicationId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.nativeItemId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.journalEntryId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InputInsertionReport>, I>>(base?: I): InputInsertionReport {
+    return InputInsertionReport.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InputInsertionReport>, I>>(object: I): InputInsertionReport {
+    const message = createBaseInputInsertionReport();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? CaptureSource.fromPartial(object.source)
+      : undefined;
+    message.command = (object.command !== undefined && object.command !== null)
+      ? InputCommand.fromPartial(object.command)
+      : undefined;
+    message.publicationId = object.publicationId ?? "";
+    message.nativeItemId = object.nativeItemId ?? undefined;
+    message.journalEntryId = object.journalEntryId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseInputInsertionReceipt(): InputInsertionReceipt {
+  return { messageId: "" };
+}
+
+export const InputInsertionReceipt: MessageFns<InputInsertionReceipt> = {
+  encode(message: InputInsertionReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.messageId !== "") {
+      writer.uint32(10).string(message.messageId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InputInsertionReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseInputInsertionReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.messageId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<InputInsertionReceipt>, I>>(base?: I): InputInsertionReceipt {
+    return InputInsertionReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InputInsertionReceipt>, I>>(object: I): InputInsertionReceipt {
+    const message = createBaseInputInsertionReceipt();
+    message.messageId = object.messageId ?? "";
     return message;
   },
 };
