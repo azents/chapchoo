@@ -617,7 +617,9 @@ export class Assembly {
     }
     this.closed = true;
     const failures: Error[] = [];
+    const failedStages: string[] = [];
     const record = (stage: string, error: unknown): void => {
+      failedStages.push(stage);
       failures.push(
         new Error(
           `${stage}: ${error instanceof Error ? safeMessage(error.message) : "Unknown failure"}`,
@@ -710,9 +712,10 @@ export class Assembly {
       await rm(this.directory, { recursive: true, force: true });
     }
     if (failures.length > 0) {
+      // Combined journey and cleanup failures can hide nested error details.
       throw new AggregateError(
         failures,
-        "Owned fixture cleanup failed; private directory retained",
+        `Owned fixture cleanup failed; private directory retained; stages: ${failedStages.join(", ")}`,
       );
     }
   }
