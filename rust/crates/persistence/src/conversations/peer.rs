@@ -199,7 +199,12 @@ impl Store {
                     if row.source_state != "READY" {
                         return Err(StoreError::InvalidTransition);
                     }
-                    let found = diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_inputs i WHERE i.id=? AND i.conversation_id=? AND (i.target_snapshot IS NULL OR i.target_snapshot=?) AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id) AND EXISTS(SELECT 1 FROM chat_attachments a WHERE a.input_id=i.id AND a.conversation_id=i.conversation_id)"))
+                    let found = diesel::sql_query(dialect.query(
+                        "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_inputs i
+                         WHERE i.id=? AND i.conversation_id=? AND (i.target_snapshot IS NULL OR i.target_snapshot=?)
+                           AND NOT EXISTS(SELECT 1 FROM conversation_input_delivery d WHERE d.operation_id=i.id)
+                           AND EXISTS(SELECT 1 FROM chat_input_file_links f WHERE f.operation_id=i.id AND f.conversation_id=i.conversation_id)",
+                    ))
                         .bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
                         .bind::<Text,_>(draft.target.snapshot.as_str())
                         .get_result::<Found>(connection).await?;
@@ -259,7 +264,13 @@ impl Store {
                     if row.source_state != "READY" {
                         return Err(StoreError::InvalidTransition);
                     }
-                    let found = diesel::sql_query(dialect.query("SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_delivery d JOIN conversation_inputs i ON i.id=d.operation_id WHERE d.operation_id=? AND i.conversation_id=? AND d.execution_id=? AND d.delivery_state='POSSIBLE' AND d.attachment_pickup_key IS NULL AND d.source_snapshot=? AND d.native_session_id=? AND NOT EXISTS(SELECT 1 FROM chat_attachments a WHERE a.input_id=i.id)"))
+                    let found = diesel::sql_query(dialect.query(
+                        "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_delivery d
+                         JOIN conversation_inputs i ON i.id=d.operation_id
+                         WHERE d.operation_id=? AND i.conversation_id=? AND d.execution_id=? AND d.delivery_state='POSSIBLE'
+                           AND d.attachment_pickup_key IS NULL AND d.source_snapshot=? AND d.native_session_id=?
+                           AND NOT EXISTS(SELECT 1 FROM chat_input_file_links f WHERE f.operation_id=i.id AND f.conversation_id=i.conversation_id)",
+                    ))
                         .bind::<IdentitySql,_>(input).bind::<IdentitySql,_>(conversation)
                         .bind::<IdentitySql,_>(execution_id).bind::<Text,_>(draft.target.snapshot.as_str())
                         .bind::<Text,_>(draft.target.native_session.as_str()).get_result::<Found>(connection).await?;

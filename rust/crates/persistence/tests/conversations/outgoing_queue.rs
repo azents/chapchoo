@@ -6,8 +6,8 @@ use chapchoo_persistence::{
     ConversationInputScope, ConversationMessageScope, ConversationMessageWindow,
     ConversationOperationForwarding, IndependentAttachmentInsertion, IndependentInputKey,
     IndependentInputParent, IndependentTextInsertion, InputAdmissionPolicy, NativeInputEvent,
-    OwnerInputEpoch, PickedUpOriginal, RetryConversationInput, StagedAttachment,
-    VerifiedPendingBytes,
+    OwnerInputEpoch, PickedUpOriginal, QueuedConversationCommand, RetryConversationInput,
+    StagedAttachment, VerifiedPendingBytes,
 };
 
 async fn exercise_queue(
@@ -885,6 +885,20 @@ async fn exercise_independent_files(
         .await?
         .ok_or("Missing attachment route")?;
     instructions_fixture::apply(store, f, &owner, &route, &source, &operation, f.now).await?;
+    let computer = ComputerRequest {
+        computer_id: &f.agent.computer.id,
+        request_id: &f.agent.computer.current_request_id,
+    };
+    store
+        .queued_connector_delivery_snapshot(
+            &authority,
+            computer,
+            &f.execution,
+            &QueuedConversationCommand::StageAttachments(ConversationOperationForwarding {
+                ..operation
+            }),
+        )
+        .await?;
     let stage = "isolated-independent-stage";
     let proof = store
         .verify_queued_attachment_observation(
