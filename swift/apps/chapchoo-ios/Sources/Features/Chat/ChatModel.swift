@@ -745,25 +745,26 @@ final class ChatModel {
     replacing previous: OutgoingMessage? = nil,
     waitForCallEnd: @escaping @MainActor () async -> Bool = { true }
   ) {
-    guard session.reads.beginInput(scope, original.bubbleID) else { return }
+    guard let inputOwner = session.reads.beginInput(scope, original.bubbleID) else { return }
     if let previous {
       inputRevision += 1
       updateOutgoing { $0.submitRetry(original, replacing: previous.requestID) }
     }
     let owner = agent
     let snapshot = current
+    let restagesAttachments = stageFiles && !original.files.isEmpty
     let task = Task {
-      let deadline = failAtDeadline(original)
+      let deadline = failAtDeadline(original, cancelling: restagesAttachments ? inputOwner : nil)
       defer {
         deadline.cancel()
-        session.reads.finishInput(scope, original.bubbleID)
+        session.reads.finishInput(scope, original.bubbleID, owner: inputOwner)
       }
       var item = original
       guard !Task.isCancelled else { return }
       do {
         try await session.reads.attempts.save(item, scope: scope)
       } catch {
-        if session.isCurrent(active), !lostAccess {
+        if session.isCurrent(active), !lostAccess, !Task.isCancelled {
           if let previous {
             updateOutgoing { $0.rejectRetry(item, restoring: previous) }
           } else {
@@ -776,7 +777,7 @@ final class ChatModel {
       do {
         guard await waitForCallEnd(), verifiedConnection, Date() < item.draft.expiresAt
         else { throw ClientFailure.unavailable }
-        if stageFiles, !item.files.isEmpty, let snapshot {
+        if restagesAttachments, let snapshot {
           item.draft.uploads = []
           for entry in item.files {
             guard Date() < item.draft.expiresAt, session.isCurrent(active), !lostAccess,
@@ -785,24 +786,27 @@ final class ChatModel {
             let url = try await session.reads.attempts.file(entry, scope: scope)
             let upload = try await active.uploadChatFile(
               url, name: entry.name, size: entry.size, snapshot: snapshot,
-              conversationID: item.draft.conversationID
+              conversationID: item.draft.conversationID, expiresAt: item.draft.expiresAt
             ) { _ in }
+            try Task.checkCancellation()
             guard upload.conversationID == item.draft.conversationID else {
               throw UploadIssue.reselect
             }
             item.draft.uploads.append(upload.id)
           }
-          guard session.isCurrent(active), !lostAccess else { return }
+          guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
           try await session.reads.attempts.save(item, scope: scope)
         }
         guard session.isCurrent(active), !lostAccess, !Task.isCancelled else { return }
         let receipt = try await active.send(item.draft, agent: owner)
         await settleAttempt(item, receipt: receipt)
       } catch ClientFailure.sessionExpired {
-        if session.isCurrent(active) { session.reauthenticate(active) }
+        if session.isCurrent(active), !Task.isCancelled { session.reauthenticate(active) }
       } catch {
-        if session.isCurrent(active), !lostAccess {
-          if uncertainClientResult(error) || (error as? RPCError)?.code == .alreadyExists {
+        if session.isCurrent(active), !lostAccess, !Task.isCancelled {
+          if restagesAttachments, Date() >= item.draft.expiresAt {
+            markAttemptFailed(item)
+          } else if uncertainClientResult(error) || (error as? RPCError)?.code == .alreadyExists {
             await observeAttempt(item, owner: owner)
           } else if let previous {
             inputRevision += 1
@@ -814,14 +818,17 @@ final class ChatModel {
         }
       }
     }
-    session.reads.trackInput(task, scope: scope, bubbleID: original.bubbleID)
+    session.reads.trackInput(task, scope: scope, bubbleID: original.bubbleID, owner: inputOwner)
   }
 
-  private func failAtDeadline(_ item: StoredChatAttempt) -> Task<Void, Never> {
+  private func failAtDeadline(
+    _ item: StoredChatAttempt, cancelling inputOwner: UUID? = nil
+  ) -> Task<Void, Never> {
     Task {
       let delay = max(0, item.draft.expiresAt.timeIntervalSinceNow)
       do { try await Task.sleep(for: .seconds(delay)) } catch { return }
       guard session.isCurrent(active), !lostAccess else { return }
+      if let inputOwner { session.reads.cancelInput(scope, item.bubbleID, owner: inputOwner) }
       markAttemptFailed(item)
     }
   }
@@ -938,16 +945,17 @@ final class ChatModel {
         if verifiedConnection {
           closeAttempt(item.draft.key, bubbleID: item.bubbleID, stored: item)
         }
-      } else if session.reads.beginInput(scope, item.bubbleID) {
+      } else if let inputOwner = session.reads.beginInput(scope, item.bubbleID) {
         let owner = agent
-        Task {
+        let task = Task {
           let deadline = failAtDeadline(item)
           defer {
             deadline.cancel()
-            session.reads.finishInput(scope, item.bubbleID)
+            session.reads.finishInput(scope, item.bubbleID, owner: inputOwner)
           }
           await observeAttempt(item, owner: owner)
         }
+        session.reads.trackInput(task, scope: scope, bubbleID: item.bubbleID, owner: inputOwner)
       }
     }
   }
@@ -969,10 +977,10 @@ final class ChatModel {
   private func closeAttempt(
     _ key: InputAttemptKey, bubbleID: String, stored: StoredChatAttempt? = nil
   ) {
-    guard session.reads.beginInput(scope, bubbleID) else { return }
+    guard let inputOwner = session.reads.beginInput(scope, bubbleID) else { return }
     let owner = agent
     let task = Task {
-      defer { session.reads.finishInput(scope, bubbleID) }
+      defer { session.reads.finishInput(scope, bubbleID, owner: inputOwner) }
       do {
         if var stored {
           stored.removalRequested = true
@@ -1011,7 +1019,7 @@ final class ChatModel {
         if foreground { operationError = ClientModel.message(error) }
       }
     }
-    session.reads.trackInput(task, scope: scope, bubbleID: bubbleID)
+    session.reads.trackInput(task, scope: scope, bubbleID: bubbleID, owner: inputOwner)
   }
 
   func resumePending(_ item: PendingChatInput) {

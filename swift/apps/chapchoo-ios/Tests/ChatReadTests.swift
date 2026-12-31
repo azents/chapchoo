@@ -378,6 +378,48 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   #expect(state.outgoing.first?.failed == true)
 }
 
+@Test func retryUploadUsesOnlyTheRemainingAttemptTime() throws {
+  let now = Date(timeIntervalSince1970: 100)
+  let deadline = Date(timeIntervalSince1970: 130)
+  #expect(try ActiveClient.chatUploadDeadline(expiresAt: nil, now: now).timeout == .seconds(120))
+  #expect(
+    try ActiveClient.chatUploadDeadline(expiresAt: deadline, now: now).timeout == .seconds(30))
+  #expect(
+    try ActiveClient.chatUploadDeadline(
+      expiresAt: deadline, now: Date(timeIntervalSince1970: 124)
+    ).timeout == .seconds(6)
+  )
+  #expect(throws: ClientFailure.self) {
+    try ActiveClient.chatUploadDeadline(expiresAt: deadline, now: deadline)
+  }
+}
+
+@Test @MainActor func expiredRetryReleasesOnlyItsOwnRecoveryAction() async throws {
+  let address = try #require(URL(string: "https://fixture.example.invalid"))
+  let server = VerifiedServer(address: address, clientOrigin: address, fingerprint: nil)
+  let scope = AgentReadScope(
+    session: SessionScope(destination: server, accountID: "account"),
+    workspaceID: "workspace", agentID: "agent")
+  let reads = ClientReadStore()
+  let first = try #require(reads.beginInput(scope, "bubble"))
+  let events = AsyncStream<Void>.makeStream()
+  let stalled = Task { for await _ in events.stream {} }
+  reads.trackInput(stalled, scope: scope, bubbleID: "bubble", owner: first)
+  #expect(reads.inputBusy(scope, "bubble"))
+
+  reads.cancelInput(scope, "bubble", owner: first)
+  #expect(stalled.isCancelled)
+  #expect(!reads.inputBusy(scope, "bubble"))
+  let next = try #require(reads.beginInput(scope, "bubble"))
+  reads.finishInput(scope, "bubble", owner: first)
+  reads.cancelInput(scope, "bubble", owner: first)
+  #expect(reads.inputBusy(scope, "bubble"))
+  reads.finishInput(scope, "bubble", owner: next)
+  #expect(!reads.inputBusy(scope, "bubble"))
+  events.continuation.finish()
+  await stalled.value
+}
+
 @Test func failedInputRetainsOriginalTextUntilExplicitRemoval() {
   var state = ChatReadState()
   var receipt = Chapchoo_Conversations_InputAcceptance()

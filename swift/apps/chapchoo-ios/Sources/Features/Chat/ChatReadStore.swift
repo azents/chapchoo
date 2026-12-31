@@ -13,8 +13,12 @@ struct AgentReadScope: Codable, Hashable, Sendable {
   }
 
   init(_ active: ActiveClient, agentID: String) {
-    session = active.scope
-    workspaceID = active.workspace.id
+    self.init(session: active.scope, workspaceID: active.workspace.id, agentID: agentID)
+  }
+
+  init(session: SessionScope, workspaceID: String, agentID: String) {
+    self.session = session
+    self.workspaceID = workspaceID
     self.agentID = agentID
   }
 }
@@ -42,26 +46,43 @@ final class ClientReadStore {
   private let cache = EncryptedChatCache()
   let attempts = ChatAttemptStorage()
   private var outgoing: [AgentReadScope: [OutgoingMessage]] = [:]
-  private var activeInputs: [AgentReadScope: Set<String>] = [:]
-  private var inputTasks: [AgentReadScope: [String: Task<Void, Never>]] = [:]
+  private struct InputAction {
+    let owner: UUID
+    var task: Task<Void, Never>?
+  }
+  private var activeInputs: [AgentReadScope: [String: InputAction]] = [:]
 
   func inputBusy(_ scope: AgentReadScope, _ bubbleID: String) -> Bool {
-    activeInputs[scope]?.contains(bubbleID) == true
+    activeInputs[scope]?[bubbleID] != nil
   }
 
-  func beginInput(_ scope: AgentReadScope, _ bubbleID: String) -> Bool {
-    activeInputs[scope, default: []].insert(bubbleID).inserted
+  func beginInput(_ scope: AgentReadScope, _ bubbleID: String) -> UUID? {
+    guard !inputBusy(scope, bubbleID) else { return nil }
+    let owner = UUID()
+    activeInputs[scope, default: [:]][bubbleID] = InputAction(owner: owner)
+    return owner
   }
 
-  func trackInput(_ task: Task<Void, Never>, scope: AgentReadScope, bubbleID: String) {
-    inputTasks[scope, default: [:]][bubbleID] = task
+  func trackInput(
+    _ task: Task<Void, Never>, scope: AgentReadScope, bubbleID: String, owner: UUID
+  ) {
+    guard activeInputs[scope]?[bubbleID]?.owner == owner else {
+      task.cancel()
+      return
+    }
+    activeInputs[scope]?[bubbleID]?.task = task
   }
 
-  func finishInput(_ scope: AgentReadScope, _ bubbleID: String) {
-    inputTasks[scope]?.removeValue(forKey: bubbleID)
-    if inputTasks[scope]?.isEmpty == true { inputTasks.removeValue(forKey: scope) }
-    activeInputs[scope]?.remove(bubbleID)
+  func finishInput(_ scope: AgentReadScope, _ bubbleID: String, owner: UUID) {
+    guard activeInputs[scope]?[bubbleID]?.owner == owner else { return }
+    activeInputs[scope]?.removeValue(forKey: bubbleID)
     if activeInputs[scope]?.isEmpty == true { activeInputs.removeValue(forKey: scope) }
+  }
+
+  func cancelInput(_ scope: AgentReadScope, _ bubbleID: String, owner: UUID) {
+    guard let action = activeInputs[scope]?[bubbleID], action.owner == owner else { return }
+    finishInput(scope, bubbleID, owner: owner)
+    action.task?.cancel()
   }
 
   func outgoingMessages(_ scope: AgentReadScope) -> [OutgoingMessage] {
@@ -98,14 +119,13 @@ final class ClientReadStore {
   }
 
   private func cancelInputTasks(_ scope: AgentReadScope) {
-    guard let tasks = inputTasks.removeValue(forKey: scope) else { return }
-    for task in tasks.values { task.cancel() }
+    guard let actions = activeInputs.removeValue(forKey: scope) else { return }
+    for action in actions.values { action.task?.cancel() }
   }
 
   func clear(_ scope: AgentReadScope) {
     chat.removeValue(forKey: scope)
     outgoing.removeValue(forKey: scope)
-    activeInputs.removeValue(forKey: scope)
     cancelInputTasks(scope)
     cacheWrites.removeValue(forKey: scope)?.cancel()
     Task {
@@ -118,12 +138,11 @@ final class ClientReadStore {
     for key in cacheWrites.keys.filter({ $0.session == session }) {
       cacheWrites.removeValue(forKey: key)?.cancel()
     }
-    for scope in inputTasks.keys.filter({ $0.session == session }) {
+    for scope in activeInputs.keys.filter({ $0.session == session }) {
       cancelInputTasks(scope)
     }
     chat = chat.filter { $0.key.session != session }
     outgoing = outgoing.filter { $0.key.session != session }
-    activeInputs = activeInputs.filter { $0.key.session != session }
     workspace = workspace.filter { $0.key.session != session }
     Task {
       await cache.clear(session)

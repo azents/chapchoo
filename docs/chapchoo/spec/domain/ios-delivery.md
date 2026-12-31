@@ -132,7 +132,9 @@ check history before sending again. Dismissal leaves the message intact.
 An independent draft detaches immediately and uses app-private protected
 storage until the service confirms acceptance. Each attempt has its own
 observation deadline and remains recoverable while later drafts can be
-sent. Resume remains available for eligible retained legacy input.
+sent. Retry uploads share the remaining attempt deadline. On expiry, this
+bubble's recovery actions become available again and its pinned files remain
+recoverable. Resume remains available for eligible retained legacy input.
 
 At compact widths, the leading navigation button opens a full-height drawer
 from Home and Chat. At regular widths, a system split view places Home and

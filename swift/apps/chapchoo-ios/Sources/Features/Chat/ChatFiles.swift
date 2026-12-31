@@ -25,22 +25,38 @@ struct ChatOriginal: Identifiable, Sendable {
 }
 
 extension ActiveClient {
+  private static let fileTransferSeconds = 120.0
+
   private static var fileTransferDeadline: CallOptions {
     var options = CallOptions.defaults
-    options.timeout = .seconds(120)
+    options.timeout = .seconds(fileTransferSeconds)
+    return options
+  }
+
+  static func chatUploadDeadline(expiresAt: Date?, now: Date = Date()) throws -> CallOptions {
+    guard let expiresAt else { return fileTransferDeadline }
+    let remaining = expiresAt.timeIntervalSince(now)
+    guard remaining > 0 else { throw ClientFailure.unavailable }
+    var options = fileTransferDeadline
+    options.timeout = .seconds(min(fileTransferSeconds, remaining))
     return options
   }
 
   func uploadChatFile(
     _ url: URL, name: String, size: Int, snapshot: ChatSnapshot, conversationID: String?,
+    expiresAt: Date? = nil,
     progress: @escaping @Sendable (Int) async -> Void
   ) async throws -> ChatUploadReceipt {
     guard snapshot.canUpload else { throw ClientFailure.unavailable }
+    try Task.checkCancellation()
     return try await connection.call(credential) { rpc, headers in
+      try Task.checkCancellation()
       let api = Chapchoo_Conversations_ChatAttachmentUpload.Client(wrapping: rpc)
+      let options = try Self.chatUploadDeadline(expiresAt: expiresAt)
       let response: Chapchoo_Conversations_ChatUploadReceipt = try await api.upload(
-        metadata: headers, options: Self.fileTransferDeadline
+        metadata: headers, options: options
       ) { writer in
+        try Task.checkCancellation()
         var header = Chapchoo_Conversations_ChatUploadHeader()
         header.agentID = snapshot.record.agent.id
         header.conversationID = conversationID ?? snapshot.capture.conversationID
