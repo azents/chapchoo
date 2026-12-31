@@ -234,6 +234,8 @@ pub(super) async fn result(
         };
         wire::InputPreparation {
             requested_supply: Some(wire_supply(facts.requested_supply)),
+            startup_generation: None,
+            startup_expires_at: None,
             observation: Some(match facts.state {
                 State::PossibleForwarding => {
                     wire::input_preparation::Observation::PossibleForwarding(())

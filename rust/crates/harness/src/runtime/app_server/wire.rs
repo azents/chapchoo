@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{Arc, Mutex},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    sync::{mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot},
 };
 use tokio_util::{
     codec::{FramedRead, FramedWrite, LinesCodec},
@@ -55,8 +55,9 @@ pub(super) fn check_frame(frame: impl Serialize) -> Result<(), Error> {
 }
 
 pub(super) struct Client {
-    ids: AtomicU64,
+    next_id: Mutex<u64>,
     commands: mpsc::Sender<Outbound>,
+    reply_changed: Arc<Notify>,
 }
 
 struct Outbound {
@@ -72,7 +73,10 @@ pub(super) enum CallFailure {
     Uncertain,
 }
 
-pub(super) struct Reply(oneshot::Receiver<Result<Value, i32>>);
+pub(super) struct Reply {
+    receiver: oneshot::Receiver<Result<Value, i32>>,
+    modified: Arc<Notify>,
+}
 
 #[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(untagged)]
@@ -100,11 +104,17 @@ impl Drop for PendingServerRequest {
 }
 
 impl Reply {
-    pub(super) async fn receive(self) -> Result<Value, CallFailure> {
-        self.0
+    pub(super) async fn receive(mut self) -> Result<Value, CallFailure> {
+        (&mut self.receiver)
             .await
             .map_err(|_| CallFailure::Uncertain)?
             .map_err(CallFailure::Rejected)
+    }
+}
+impl Drop for Reply {
+    fn drop(&mut self) {
+        self.receiver.close();
+        self.modified.notify_one();
     }
 }
 
@@ -116,13 +126,17 @@ impl Client {
     /// A successful return means publication to this connection's unique
     /// writer, not native acceptance. Dropping Reply does not withdraw it.
     pub(super) fn enqueue(&self, method: &str, params: impl Serialize) -> Result<Reply, Error> {
-        let id = self
-            .ids
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .map_err(|_| Error::NotAdmitted)?;
+        // The writer sees a contiguous sequence of accepted publications.
+        let mut next_id = self.next_id.lock().map_err(|_| Error::Protocol)?;
+        let id = *next_id;
+        let next = id.checked_add(1).ok_or(Error::NotAdmitted)?;
         let (send, receive) = oneshot::channel();
         self.publish(Request { id, method, params }, Some((id, send)))?;
-        Ok(Reply(receive))
+        *next_id = next;
+        Ok(Reply {
+            receiver: receive,
+            modified: self.reply_changed.clone(),
+        })
     }
 
     pub(super) fn initialized(&self) -> Result<(), Error> {
@@ -170,12 +184,14 @@ pub(super) fn connect_with_requests(
     ingress: impl FnMut(&str, Value) -> Result<Option<ServerReply>, Error>,
 ) -> (Client, impl Future<Output = Result<(), Error>>) {
     let (commands, outbound) = mpsc::channel(CAPACITY);
+    let reply_changed = Arc::new(Notify::new());
     (
         Client {
-            ids: AtomicU64::new(1),
+            next_id: Mutex::new(1),
             commands,
+            reply_changed: reply_changed.clone(),
         },
-        drive(read, write, done, outbound, ingress),
+        drive(read, write, done, outbound, reply_changed, ingress),
     )
 }
 
@@ -184,22 +200,32 @@ async fn drive(
     write: impl AsyncWrite + Unpin,
     done: CancellationToken,
     mut outbound: mpsc::Receiver<Outbound>,
+    reply_changed: Arc<Notify>,
     mut ingress: impl FnMut(&str, Value) -> Result<Option<ServerReply>, Error>,
 ) -> Result<(), Error> {
     let codec = || LinesCodec::new_with_max_length(super::super::MAX_LINE);
     let mut input = FramedRead::new(read, codec());
     let mut output = FramedWrite::new(write, codec());
-    let mut pending = BTreeMap::new();
+    let mut pending = BTreeMap::<u64, oneshot::Sender<Result<Value, i32>>>::new();
+    let mut issued_through = 0u64;
     let mut incoming = BTreeMap::<RequestId, PendingServerRequest>::new();
     let mut answers = FuturesUnordered::new();
     let mut generation = 0_u64;
     loop {
+        pending.retain(|_, reply| !reply.is_closed());
         tokio::select! {
             () = done.cancelled() => return Ok(()),
+            () = reply_changed.notified() => {},
             command = outbound.recv(), if pending.len() < CAPACITY => {
                 let Some(command) = command else { return Ok(()) };
                 if let Some((id, reply)) = command.reply {
-                    pending.insert(id, reply);
+                    if issued_through.checked_add(1) != Some(id) {
+                        return Err(Error::Protocol);
+                    }
+                    issued_through = id;
+                    if !reply.is_closed() {
+                        pending.insert(id, reply);
+                    }
                 }
                 // Cancellation while writing leaves an uncertain result. The
                 // owner must retire this process before admitting a successor.
@@ -276,8 +302,11 @@ async fn drive(
                             .ok_or(Error::Protocol)?),
                         _ => return Err(Error::Protocol),
                     };
-                    let reply = pending.remove(&id).ok_or(Error::Protocol)?;
-                    let _ = reply.send(result);
+                    if let Some(reply) = pending.remove(&id) {
+                        let _ = reply.send(result);
+                    } else if id == 0 || id > issued_through {
+                        return Err(Error::Protocol);
+                    }
                 }
             }
             answer = answers.next(), if !answers.is_empty() => {

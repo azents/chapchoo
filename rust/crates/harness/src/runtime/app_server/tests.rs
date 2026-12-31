@@ -13,6 +13,41 @@ mod captions;
 mod live_flow;
 mod released;
 
+#[tokio::test]
+async fn dropped_sdk_reply_waiters_release_capacity_and_tolerate_late_replies() -> TestResult {
+    let (client_io, server_io) = duplex(4096);
+    let (read, write) = split(client_io);
+    let (server_read, server_write) = split(server_io);
+    let mut input = FramedRead::new(server_read, LinesCodec::new());
+    let mut output = FramedWrite::new(server_write, LinesCodec::new());
+    let done = CancellationToken::new();
+    let (client, driver) = wire::connect(read, write, done.clone(), |_| Ok(None));
+    let driver = tokio::spawn(driver);
+    tokio::time::timeout(Duration::from_secs(4), async {
+        for id in 1..=40 {
+            let reply = client.enqueue("turn/start", json!({"id": id}))?;
+            let posted: Value = serde_json::from_str(&input.next().await.ok_or("Missing start")??)?;
+            assert_eq!(posted["id"], id);
+            drop(reply);
+        }
+        let reply = client.enqueue("turn/interrupt", json!({}))?;
+        let posted: Value = serde_json::from_str(&input.next().await.ok_or("Missing Stop")??)?;
+        assert_eq!(posted["method"], "turn/interrupt");
+        output
+            .send(json!({"id": 1, "result": "late"}).to_string())
+            .await?;
+        output
+            .send(json!({"id": posted["id"], "result": "current"}).to_string())
+            .await?;
+        assert_eq!(reply.receive().await?, "current");
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    done.cancel();
+    driver.await??;
+    Ok(())
+}
+
 #[test]
 fn attachment_budget_includes_json_escaping_and_envelope() -> TestResult {
     let thread = NativeConversationId::parse("test-thread".into())?;
@@ -145,10 +180,14 @@ fn only_exact_root_live_events_yield_operation_evidence() -> TestResult {
         json!({"id": 1, "result": {"turn": {"id": "turn"}}}),
         json!({"method": "thread/status/changed", "params": {"threadId": "root", "status": {"type": "idle"}}}),
         json!({"method": "turn/completed", "params": {"threadId": "child", "turn": {"id": "child-turn", "rootTurnId": "turn", "status": "completed"}}}),
-        json!({"method": "item/completed", "params": item["params"]}),
     ] {
         assert_eq!(root_observation(&root, &frame)?, None);
     }
+    let completed = json!({"method": "item/completed", "params": item["params"]});
+    assert_eq!(
+        root_observation(&root, &completed)?,
+        root_observation(&root, &item)?
+    );
     let mut frame = json!({"method": "turn/started", "params": {"threadId": "root", "turn": {"id": "turn", "status":"inProgress"}}});
     assert_eq!(
         root_observation(&root, &frame)?,
@@ -393,6 +432,145 @@ async fn unobserved_insertion_keeps_lane_reserved_after_waiter_cancellation() ->
     Ok(())
 }
 
+#[test]
+fn verified_insertions_survive_waiter_loss_replay_and_capture_reopen() -> TestResult {
+    let saved = tempfile::tempdir()?;
+    let storage = crate::NativeStorage::open(saved.path())?;
+    let capture = crate::CaptureLog::create(&storage)?;
+    assert_eq!(capture.input_insertion_cut(), None);
+    let root = NativeConversationId::parse("root".into())?;
+    capture.bind_native(&root)?;
+    let target = crate::NativeTextTarget {
+        snapshot: capture.snapshot()?,
+        native_session: root.clone(),
+    };
+    let insertions = events::Insertions::new(root.clone());
+    let first = crate::InputPublication {
+        agent_id: "agent".into(),
+        conversation_id: "conversation".into(),
+        execution_id: "execution".into(),
+        operation_id: "a".into(),
+        marker: "a-claim".into(),
+    };
+    let second = crate::InputPublication {
+        operation_id: "b".into(),
+        marker: "b-claim".into(),
+        ..first.clone()
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (_, first_waiter) = insertions.publish_verified(
+        &capture,
+        &target,
+        &first,
+        Some("first-turn"),
+        deadline,
+        |marker| {
+            assert_eq!(marker, first.marker);
+            Ok(())
+        },
+    )?;
+    drop(first_waiter);
+    let (_, mut second_waiter) =
+        insertions.publish_verified(&capture, &target, &second, None, deadline, |marker| {
+            assert_eq!(marker, second.marker);
+            Ok(())
+        })?;
+    let event = |method: &str, turn: &str, item: &str, marker: &str| {
+        json!({
+            "method": method,
+            "params": {"threadId": "root", "turnId": turn,
+               "item": {"type":"userMessage", "id": item, "clientId": marker}}
+        })
+    };
+    insertions.observe_verified(
+        &capture,
+        &event("item/started", "wrong", "a0", &first.marker),
+    )?;
+    assert!(
+        capture
+            .pending_input_insertions(Some("execution"), 0, None)?
+            .entries
+            .is_empty()
+    );
+    insertions.observe_verified(
+        &capture,
+        &event("item/completed", "second-turn", "b1", &second.marker),
+    )?;
+    assert_eq!(second_waiter.try_recv()?.item, "b1");
+    for method in ["item/started", "item/completed"] {
+        insertions.observe_verified(&capture, &event(method, "first-turn", "a1", &first.marker))?;
+    }
+    insertions.observe_verified(
+        &capture,
+        &event("item/started", "first-turn", "a2", &first.marker),
+    )?;
+    let page = capture.pending_input_insertions(Some("execution"), 0, None)?;
+    let pending = page.entries;
+    assert_eq!(capture.initial_input_insertion_cut()?, 0);
+    assert_eq!(capture.input_insertion_cut(), Some(page.through));
+    assert_eq!(
+        pending
+            .iter()
+            .map(|event| event.native_item.as_str())
+            .collect::<Vec<_>>(),
+        ["b1", "a1", "a2"]
+    );
+    assert!(
+        capture
+            .pending_input_insertions(Some("another-execution"), 0, None)?
+            .entries
+            .is_empty()
+    );
+    capture.acknowledge_input_insertion(&pending[0])?;
+    assert!(!capture.pending_input_dependencies("execution", 0, &[pending[0].sequence])?);
+    drop(capture);
+
+    let reopened = crate::CaptureLog::open(&storage)?;
+    assert_eq!(reopened.input_insertion_cut(), None);
+    let recovered = events::Insertions::new(root);
+    recovered.observe_verified(
+        &reopened,
+        &event("item/started", "second-turn", "b1", &second.marker),
+    )?;
+    assert_eq!(
+        reopened
+            .pending_input_insertions(Some("execution"), 0, None)?
+            .entries,
+        pending[1..]
+    );
+    assert!(matches!(
+        recovered.publish_verified(
+            &reopened,
+            &target,
+            &first,
+            None,
+            deadline,
+            |_| Err::<(), _>(Error::Protocol)
+        ),
+        Err(Error::OperationConflict)
+    ));
+    recovered.observe_verified(
+        &reopened,
+        &event("item/started", "first-turn", "a3", &first.marker),
+    )?;
+    assert_eq!(reopened.initial_input_insertion_cut()?, page.through);
+    assert_eq!(reopened.input_insertion_cut(), Some(page.through + 1));
+    assert_eq!(
+        reopened
+            .pending_input_insertions(Some("execution"), 0, None)?
+            .entries
+            .len(),
+        3
+    );
+    assert_eq!(
+        reopened
+            .pending_input_insertions(Some("execution"), 0, Some(page.through))?
+            .entries,
+        pending[1..]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn steering_and_stop_send_only_the_exact_native_turn() -> TestResult {
     let (local, remote) = duplex(4096);
@@ -472,7 +650,7 @@ async fn steering_and_stop_send_only_the_exact_native_turn() -> TestResult {
         ));
 
         let text = ConversationText::parse("follow up".into())?;
-        let inserted = thread.steer(&insertions, "exact", &text)?.await?;
+        let inserted = thread.steer(&insertions, "exact", &text, None)?.await?;
         assert_eq!(inserted.item, "inserted");
         assert_eq!(thread.interrupt("exact")?.receive().await?, json!({}));
         Ok::<(), Box<dyn std::error::Error>>(())

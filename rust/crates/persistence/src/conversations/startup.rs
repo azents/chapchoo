@@ -26,6 +26,7 @@ use diesel::{
 use diesel_async::RunQueryDsl;
 
 const RUNNING_COMPUTER_PAGE: u32 = 100;
+pub(super) const STARTUP_LIFETIME_MS: i64 = 300_000;
 
 #[derive(Debug, Clone)]
 pub struct ConnectionStartupTarget {
@@ -67,6 +68,7 @@ pub enum ConnectionStartupAdmission {
         fresh_native_allowed: bool,
         require_retained_source: bool,
         context: ConnectionStartupContext,
+        expires_at: i64,
     },
     Settled {
         agent_id: String,
@@ -75,6 +77,7 @@ pub enum ConnectionStartupAdmission {
 }
 pub struct ConnectionStartupObservation {
     pub operation_id: String,
+    pub expires_at: i64,
     pub facts: ConversationPreparationFacts,
 }
 impl std::fmt::Debug for ConnectionStartupAdmission {
@@ -128,6 +131,8 @@ struct DispatchOperation {
     execution_id: EntityId,
     #[diesel(sql_type = IdentitySql)]
     agent_id: EntityId,
+    #[diesel(sql_type = BigInt)]
+    expires_at: i64,
 }
 #[derive(diesel::QueryableByName)]
 struct CountRow {
@@ -142,6 +147,8 @@ struct OperationHead {
     execution_id: EntityId,
     #[diesel(sql_type = Nullable<IdentitySql>)]
     ready_connection_id: Option<EntityId>,
+    #[diesel(sql_type = BigInt)]
+    expires_at: i64,
 }
 #[derive(diesel::QueryableByName)]
 struct AuthRow {
@@ -163,6 +170,8 @@ pub(super) struct StartupIntent {
     pub(super) intended_snapshot: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
     pub(super) intended_native_session: Option<String>,
+    #[diesel(sql_type = BigInt)]
+    pub(super) expires_at: i64,
 }
 
 /// What the current startup row permits. Database writes stay with the caller.
@@ -323,7 +332,7 @@ pub(super) fn startup_covers_input(
 macro_rules! latest_startup_head {
     ($connection:expr, $dialect:expr, $conversation:expr) => {
         diesel::sql_query($dialect.query(
-            "SELECT operation_id,execution_id,ready_connection_id FROM conversation_startups WHERE conversation_id=? ORDER BY admitted_at DESC, operation_id DESC LIMIT 1",
+            "SELECT operation_id,execution_id,ready_connection_id,expires_at FROM conversation_startups WHERE conversation_id=? ORDER BY admitted_at DESC, operation_id DESC LIMIT 1",
         ))
         .bind::<IdentitySql, _>($conversation)
         .get_result::<OperationHead>($connection)
@@ -450,7 +459,7 @@ macro_rules! admit_agent {
                 };
                 let facts = startup_facts!($connection, $dialect, head.operation_id);
                 let intent = diesel::sql_query($dialect.query(
-                    "SELECT intended_snapshot,intended_native_session FROM conversation_startups WHERE operation_id=?",
+                    "SELECT intended_snapshot,intended_native_session,expires_at FROM conversation_startups WHERE operation_id=?",
                 ))
                 .bind::<IdentitySql, _>(head.operation_id)
                 .get_result::<StartupIntent>($connection)
@@ -473,6 +482,11 @@ macro_rules! admit_agent {
                     intended,
                 )?;
                 if !matches!(action, StartupRecovery::RetirePrevious) {
+                    if matches!(action, StartupRecovery::Redispatch(_))
+                        && head.expires_at <= admitted_at
+                    {
+                        break 'agent Ok(None);
+                    }
                     break Some((head, facts, action));
                 }
                 if retired {
@@ -505,6 +519,7 @@ macro_rules! admit_agent {
                             request_id,
                             facts,
                             context,
+                            head.expires_at,
                         )));
                     }
                     StartupRecovery::Wait => break 'agent Ok(None),
@@ -579,7 +594,7 @@ macro_rules! admit_agent {
                 } => (Some(snapshot.as_str()), Some(native_session.as_str())),
             };
             diesel::sql_query($dialect.query(
-                "INSERT INTO conversation_startups(operation_id,conversation_id,execution_id,supply_kind,executable_path,selection_request_id,fresh_native_allowed,require_retained_source,intended_snapshot,intended_native_session,preparation_state,admitted_at) VALUES(?,?,?,?,?,?,?,?,?,?,'POSSIBLE',?)",
+                "INSERT INTO conversation_startups(operation_id,conversation_id,execution_id,supply_kind,executable_path,selection_request_id,fresh_native_allowed,require_retained_source,intended_snapshot,intended_native_session,preparation_state,admitted_at,native_admitted) VALUES(?,?,?,?,?,?,?,?,?,?,'POSSIBLE',?,FALSE)",
             ))
             .bind::<IdentitySql, _>(operation_id)
             .bind::<IdentitySql, _>(row.id)
@@ -609,12 +624,48 @@ macro_rules! admit_agent {
                 fresh_native_allowed,
                 require_retained_source,
                 context,
+                expires_at: admitted_at.saturating_add(STARTUP_LIFETIME_MS),
             }));
         }
     }};
 }
 
 impl Store {
+    pub(super) async fn sweep_startup_expirations(&self) -> Result<(), StoreError> {
+        operation!(self, notify_after events, |connection, dialect| {
+            #[derive(diesel::QueryableByName)]
+            struct ExpiredStartup {
+                #[diesel(sql_type = IdentitySql)]
+                conversation_id: EntityId,
+            }
+            let now = crate::directory::database_now!(connection, dialect);
+            let select = "SELECT operation_id FROM conversation_startups
+                WHERE preparation_state='POSSIBLE' AND expires_at<=?
+                ORDER BY expires_at,operation_id LIMIT 32";
+            let lock = match dialect {
+                Dialect::Postgres => " FOR UPDATE SKIP LOCKED",
+                Dialect::Sqlite => "",
+            };
+            // Native command admission owns later possible physical effects.
+            let sql = format!(
+                "UPDATE conversation_startups SET preparation_state='FAILED',
+                 failure_kind=CASE WHEN native_admitted THEN 'RETIREMENT_UNKNOWN' ELSE 'NOT_ADMITTED' END
+                 WHERE operation_id IN ({select}{lock}) AND preparation_state='POSSIBLE'
+                 RETURNING conversation_id"
+            );
+            for row in diesel::sql_query(dialect.query(&sql))
+                .bind::<BigInt, _>(now)
+                .load::<ExpiredStartup>(connection)
+                .await?
+            {
+                events.push(chapchoo_changes::Change::Conversation(
+                    row.conversation_id.to_dto(EntityKind::Conversation),
+                ));
+            }
+            Ok(())
+        })
+    }
+
     /// One bounded page of current execution candidates. Startup admits each
     /// candidate again under its current Connector route.
     pub async fn connection_startup_targets(
@@ -825,6 +876,7 @@ impl Store {
             let facts = startup_facts!(connection, dialect, head.operation_id);
             Ok(Some(ConnectionStartupObservation {
                 operation_id: head.operation_id.to_dto(EntityKind::ConversationOperation),
+                expires_at: head.expires_at,
                 facts,
             }))
         })
@@ -857,7 +909,7 @@ impl Store {
                 return Ok(false);
             };
             let owned = diesel::sql_query(dialect.query(
-                "SELECT s.execution_id,a.id AS agent_id FROM conversation_startups s JOIN conversations c ON c.id=s.conversation_id JOIN agents a ON a.id=c.agent_id WHERE s.operation_id=? AND a.computer_id=? AND s.preparation_state='POSSIBLE'",
+                "SELECT s.execution_id,a.id AS agent_id,s.expires_at FROM conversation_startups s JOIN conversations c ON c.id=s.conversation_id JOIN agents a ON a.id=c.agent_id WHERE s.operation_id=? AND a.computer_id=? AND s.preparation_state='POSSIBLE'",
             ))
             .bind::<IdentitySql, _>(operation)
             .bind::<IdentitySql, _>(computer)
@@ -886,16 +938,19 @@ impl Store {
                 return Ok(false);
             }
             let (execution, _session) = dispatch_route!(connection, dialect, route, computer);
-            Ok(owned.execution_id == execution._execution_id
-                && execution.matches_agent(owned.agent_id, computer)
-                && (execution.local_agent_id.is_some()
-                    || gate.current_execution_id == Some(execution._execution_id))
-                && super::authority::input_ready!(
-                    connection,
-                    dialect,
-                    computer,
-                    Some(owned.agent_id)
-                ))
+            Ok(
+                owned.expires_at > crate::directory::database_now!(connection, dialect)
+                    && owned.execution_id == execution._execution_id
+                    && execution.matches_agent(owned.agent_id, computer)
+                    && (execution.local_agent_id.is_some()
+                        || gate.current_execution_id == Some(execution._execution_id))
+                    && super::authority::input_ready!(
+                        connection,
+                        dialect,
+                        computer,
+                        Some(owned.agent_id)
+                    ),
+            )
         })
     }
 }
@@ -907,6 +962,7 @@ fn dispatch_admission(
     computer_request_id: &str,
     facts: ConversationPreparationFacts,
     context: ConnectionStartupContext,
+    expires_at: i64,
 ) -> ConnectionStartupAdmission {
     ConnectionStartupAdmission::Dispatch {
         agent_id,
@@ -918,6 +974,7 @@ fn dispatch_admission(
         fresh_native_allowed: facts.fresh_native_allowed,
         require_retained_source: facts.require_retained_source,
         context,
+        expires_at,
     }
 }
 

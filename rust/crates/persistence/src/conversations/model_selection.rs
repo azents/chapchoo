@@ -387,7 +387,7 @@ macro_rules! scope {
 macro_rules! pending {
     ($cx:expr, $dialect:expr, $conversation:expr) => {
         diesel::sql_query($dialect.query(
-            "SELECT EXISTS(SELECT 1 FROM conversation_model_starts WHERE conversation_id=? AND settlement IS NULL) AS present",
+            "SELECT EXISTS(SELECT 1 FROM conversation_model_starts WHERE conversation_id=? AND settlement IS NULL AND independent=FALSE) AS present",
         ))
         .bind::<IdentitySql, _>($conversation)
         .get_result::<Present>($cx)

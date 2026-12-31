@@ -16,7 +16,10 @@ pub use authentication::{
     NativeAuthentication, NativeAuthenticationBinding, NativeAuthenticationFuture,
     NativeAuthenticationProvider, NativeCredentials,
 };
-pub use capture::{CaptureBoundary, CaptureLog, CapturePass, CapturedEvent};
+pub use capture::{
+    CaptureBoundary, CaptureLog, CapturePass, CapturedEvent, InputInsertion, InputInsertionPage,
+    InputPublication,
+};
 pub use chapchoo_attachment_raster::AttachmentRasterFormat;
 pub use codex_captions::{CaptionSegment, CaptionSpeaker, CaptionWindow, SpeechUpdate};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

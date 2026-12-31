@@ -262,7 +262,7 @@ impl Store {
                 .as_ref()
                 .map(|saved| saved.request_id.as_str());
             let predecessor = previous.and_then(|previous| previous.applied_operation);
-            diesel::sql_query(dialect.query("INSERT INTO conversation_startups(operation_id,conversation_id,execution_id,supply_kind,executable_path,selection_request_id,preparation_state,fresh_native_allowed,require_retained_source,intended_snapshot,intended_native_session,admitted_at,external_input_id,external_predecessor_id) VALUES(?,?,?,?,?,?,'POSSIBLE',?,?,?,?,?,?,?)"))
+            diesel::sql_query(dialect.query("INSERT INTO conversation_startups(operation_id,conversation_id,execution_id,supply_kind,executable_path,selection_request_id,preparation_state,fresh_native_allowed,require_retained_source,intended_snapshot,intended_native_session,admitted_at,external_input_id,external_predecessor_id,native_admitted) VALUES(?,?,?,?,?,?,'POSSIBLE',?,?,?,?,?,?,?,FALSE)"))
                 .bind::<IdentitySql,_>(operation).bind::<IdentitySql,_>(conversation).bind::<IdentitySql,_>(route._execution_id)
                 .bind::<Text,_>(kind).bind::<Nullable<Text>,_>(path).bind::<Nullable<Text>,_>(selection_request)
                 .bind::<Bool,_>(false).bind::<Bool,_>(true).bind::<Text,_>(snapshot).bind::<Text,_>(native).bind::<BigInt,_>(admitted_at)
@@ -297,6 +297,7 @@ impl Store {
                 requested_supply: selection.supply,
                 fresh_native_allowed: false,
                 require_retained_source: true,
+                expires_at: admitted_at.saturating_add(super::startup::STARTUP_LIFETIME_MS),
                 context: ConnectionStartupContext::Existing {
                     snapshot: SnapshotId::parse(snapshot.to_owned())
                         .map_err(|_| StoreError::Integrity)?,

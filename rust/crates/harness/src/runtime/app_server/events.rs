@@ -2,11 +2,11 @@
 //! results do not enter this live notification lane.
 use chapchoo_domain::NativeConversationId;
 use serde_json::Value;
-use std::sync::Mutex;
+use std::{collections::BTreeMap, sync::Mutex};
 use tokio::sync::oneshot;
 
 use super::valid_key;
-use crate::Error;
+use crate::{CaptureLog, Error, InputPublication, NativeTextTarget};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::runtime) enum Observation<'a> {
@@ -31,8 +31,10 @@ pub(in crate::runtime) fn root_observation<'a>(
     let Some(method) = frame["method"].as_str() else {
         return Ok(None);
     };
-    if !matches!(method, "turn/started" | "turn/completed" | "item/started")
-        || frame.get("id").is_some()
+    if !matches!(
+        method,
+        "turn/started" | "turn/completed" | "item/started" | "item/completed"
+    ) || frame.get("id").is_some()
     {
         return Ok(None);
     }
@@ -57,7 +59,7 @@ pub(in crate::runtime) fn root_observation<'a>(
                 normal,
             }
         }
-        "item/started" => {
+        "item/started" | "item/completed" => {
             let item = &params["item"];
             if item["type"] != "userMessage" || item["clientId"].is_null() {
                 return Ok(None);
@@ -86,6 +88,7 @@ fn required_key(value: &Value) -> Result<&str, Error> {
 pub(super) struct Insertions {
     root: NativeConversationId,
     pending: std::sync::Arc<Mutex<Option<Pending>>>,
+    verified: std::sync::Arc<Mutex<BTreeMap<String, oneshot::Sender<Inserted>>>>,
 }
 
 struct Pending {
@@ -105,6 +108,7 @@ impl Insertions {
         Self {
             root,
             pending: Default::default(),
+            verified: Default::default(),
         }
     }
 
@@ -146,6 +150,70 @@ impl Insertions {
             reply,
         });
         Ok((posted, receipt))
+    }
+
+    /// The producer spends this exact grant before enqueue. The journal
+    /// continues to own observations when an SDK waiter is gone.
+    pub(super) fn publish_verified<T>(
+        &self,
+        capture: &CaptureLog,
+        target: &NativeTextTarget,
+        publication: &InputPublication,
+        expected_turn: Option<&str>,
+        deadline: tokio::time::Instant,
+        enqueue: impl FnOnce(&str) -> Result<T, Error>,
+    ) -> Result<(T, oneshot::Receiver<Inserted>), Error> {
+        if !valid_key(&publication.marker)
+            || target.native_session != self.root
+            || deadline <= tokio::time::Instant::now()
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let mut waiters = self.verified.lock().map_err(|_| Error::Protocol)?;
+        waiters.retain(|_, sender| !sender.is_closed());
+        if waiters.len() >= 32 {
+            return Err(Error::NotAdmitted);
+        }
+        let (reply, receipt) = oneshot::channel();
+        capture.spend_input_publication(target, publication.clone(), expected_turn)?;
+        if deadline <= tokio::time::Instant::now() {
+            return Err(Error::NotAdmitted);
+        }
+        let posted = enqueue(&publication.marker)?;
+        waiters.insert(publication.marker.clone(), reply);
+        Ok((posted, receipt))
+    }
+
+    pub(super) fn observe_verified(
+        &self,
+        capture: &CaptureLog,
+        frame: &Value,
+    ) -> Result<(), Error> {
+        let Some(Observation::InputInserted {
+            turn,
+            item,
+            operation,
+        }) = root_observation(&self.root, frame)?
+        else {
+            return Ok(());
+        };
+        let mut waiters = self.verified.lock().map_err(|_| Error::Protocol)?;
+        match capture.observe_input_insertion(operation, turn, item) {
+            Ok(true) => {
+                if let Some(reply) = waiters.remove(operation) {
+                    let _ = reply.send(Inserted {
+                        turn: turn.to_owned(),
+                        item: item.to_owned(),
+                    });
+                }
+            }
+            Ok(false) | Err(Error::CaptureConflict) => {}
+            Err(Error::CaptureCorrupt | Error::CaptureUnavailable) => {
+                waiters.remove(operation);
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
     }
 
     /// Release only a task with an explicit pre-insertion rejection.

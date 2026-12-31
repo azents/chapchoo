@@ -236,6 +236,7 @@ async fn dispatch_target(
             fresh_native_allowed,
             require_retained_source,
             context,
+            expires_at,
         } = admission
         else {
             continue;
@@ -329,6 +330,7 @@ async fn dispatch_target(
                     operation_id,
                     supply: Some(wire_supply(requested_supply)),
                     context: Some(setup_context),
+                    expires_at: Some(expires_at),
                 },
             )),
         };

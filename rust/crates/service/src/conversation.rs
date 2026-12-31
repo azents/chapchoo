@@ -398,11 +398,20 @@ impl ConversationService {
         source: &ConnectorSource<'_>,
         draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
         offset: u32,
+        publication: Option<(&str, i64)>,
     ) -> Result<chapchoo_persistence::ConversationInputChunk, ServiceError> {
-        Ok(self
-            .store
-            .connector_input_chunk(source, draft, offset)
-            .await?)
+        Ok(match publication {
+            Some((id, expires_at)) => {
+                self.store
+                    .connector_independent_input_chunk(source, draft, offset, id, expires_at)
+                    .await?
+            }
+            None => {
+                self.store
+                    .connector_input_chunk(source, draft, offset)
+                    .await?
+            }
+        })
     }
     pub async fn staged_input_chunk(
         &self,
@@ -453,11 +462,21 @@ impl ConversationService {
         &self,
         source: &ConnectorSource<'_>,
         draft: &chapchoo_persistence::ConversationOperationForwarding<'_>,
+        publication_id: Option<&str>,
     ) -> Result<(), ServiceError> {
-        Ok(self
-            .store
-            .fail_conversation_input_attempt(source, draft)
-            .await?)
+        match publication_id {
+            Some(id) => {
+                self.store
+                    .fail_independent_input_attempt(source, draft, id)
+                    .await
+            }
+            None => {
+                self.store
+                    .fail_conversation_input_attempt(source, draft)
+                    .await
+            }
+        }?;
+        Ok(())
     }
     pub async fn input_pending(
         &self,

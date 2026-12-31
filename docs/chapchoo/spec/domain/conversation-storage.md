@@ -81,9 +81,10 @@ unverified or replaced launch does not project an old choice as current.
 A save compares the exact target and previous accepted save request. Its
 operation receipt can recover a lost response without repeating the write or
 overwriting a newer choice. Saving changes no native configuration or work.
-The owner transaction orders saves against one outstanding new-prompt
-submission reservation per conversation. The reservation binds the latest
-saved tuple, if any, to the exact operation and native launch. Exact input
+The owner transaction orders saves against an outstanding legacy
+new-prompt reservation. An independent text grant binds the saved tuple
+to its own operation and native launch. Its reservation permits later
+independent operations to snapshot a newer saved tuple. Exact input
 insertion, proven non-publication, or exact physical retirement releases the
 ordering fence; none is a claim about which model executed. Unknown delivery
 remains unresolved and does not grant another attempt. Force Removal hides the
@@ -272,15 +273,19 @@ reusing the accepted key after its outgoing row is removed. A deliberate new
 submission gets a fresh key and its own input.
 
 The independent Connector text-result interface requires a grant bound to the
-authenticated execution, native source, session and publication marker. It
+authenticated execution, native source, session and publication marker. A
+body read proves the matching live claim and its original deadline. The
+App Server producer journals each verified insertion and drains retained
+events on reconnect. The store
 uses the producer event identity to append each distinct verified insertion
 in receipt order. The result commit consumes the matching outgoing row
 when present. A later duplicate returns the original message ID. A result can
 still record a receipt after the outgoing row has been removed. The first
 receipt replaces the grant's retained text with a reference to the immutable
 message. Only consumption of the original outgoing row can settle the Work
-that was bound at its acceptance. The existing dispatchers request legacy
-grants. Store and wire fixtures exercise the independent reporting interface.
+that was bound at its acceptance. A failed attempt keeps its grant and
+the Connector's journal available for late evidence. Existing owner
+dispatchers request legacy grants.
 
 Successful pickup creates the ordinary user receipt. If Control cannot verify
 an attachment pickup within its observation budget, it fails that exact queued

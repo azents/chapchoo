@@ -262,6 +262,15 @@ enum InputMode {
     Restart,
 }
 
+struct IndependentPrompt {
+    operation: NativeInputOperation,
+    publication: crate::InputPublication,
+    owner: NativeAuthenticationBinding,
+    models: NativeModelDispatch,
+    deadline: tokio::time::Instant,
+    _payload: OwnedSemaphorePermit,
+}
+
 enum Command {
     Voice(voice::Operation),
     WatchCaptions {
@@ -292,6 +301,7 @@ enum Command {
     ),
     Setup(
         NativeSetupOperation,
+        tokio::time::Instant,
         Arc<dyn NativeAuthenticationProvider>,
         Arc<dyn crate::NativeToolsProvider>,
         oneshot::Sender<Result<NativeSetupObservation, Error>>,
@@ -307,6 +317,12 @@ enum Command {
         InputMode,
         OwnedSemaphorePermit,
         oneshot::Sender<Result<NativePromptAcceptance, Error>>,
+    ),
+    IndependentPrompt(
+        IndependentPrompt,
+        oneshot::Sender<
+            Result<crate::NativeAuthenticationFuture<'static, NativePromptAcceptance>, Error>,
+        >,
     ),
     TaskJudge(
         NativeAuthenticationBinding,
@@ -426,7 +442,9 @@ impl NativeOwner {
                 answers: AnswerRegistry::default(),
                 credential_write: None,
                 project_write: None,
+                preparing_tools: None,
                 pending_tools: None,
+                expired_setup_cleanup: None,
                 cleanup_errors: Vec::new(),
             };
             let mut deferred = Vec::<DeferredSetup>::new();
@@ -449,9 +467,9 @@ impl NativeOwner {
                         state.retire().await?;
                         continue;
                     },
-                    command = receiver.recv() => match command { Some(c)=>c, None=>break },
                     _ = cadence.tick(), if !deferred.is_empty() => {
                         discard_withdrawn_setups(&mut deferred);
+                        expire_deferred_setups(&mut deferred, &mut state.setups, tokio::time::Instant::now());
                         if deferred.is_empty() {
                             continue;
                         }
@@ -466,37 +484,32 @@ impl NativeOwner {
                             pending.next_empty_check = Some(now + Duration::from_secs(15));
                             let outcome = tokio::select! {
                                 _ = stopping.cancelled() => Err(Error::DeliveryUncertain),
-                                result = state.try_reuse_setup(&pending.operation, pending.tools.as_ref(), !can_confirm) => result,
+                                result = tokio::time::timeout_at(
+                                    pending.expires_at,
+                                    state.try_reuse_setup(&pending.operation, pending.tools.as_ref(), !can_confirm),
+                                ) => result.unwrap_or(Err(Error::DeliveryUncertain)),
                             };
                             // A negative retry is not evidence that an older
-                            // request cannot still commit. Only exact Ready
-                            // recovery or a withdrawn route ends that lane.
+                            // confirmation cannot still commit during this generation.
                             pending.empty_confirmation_pending |= outcome.is_err();
                             if let Ok(Some(ready)) = outcome {
                                 if let Some(waiter) = deferred.remove(0).waiter {
-                                    let _ = waiter.result.send(Ok(ready));
+                                    let _ = waiter.send(Ok(ready));
                                 }
                                 continue;
                             }
                         }
-                        let safe = state.refresh_safe() && !deferred[0].empty_confirmation_pending;
-                        match deferred[0].progress(now, safe) {
-                            DeferredProgress::Wait => {}
-                            DeferredProgress::ReleaseWaiter => deferred[0].release_waiter(),
-                            progress @ (DeferredProgress::Apply | DeferredProgress::Expire) => {
-                                let pending = deferred.remove(0);
-                                let outcome = if progress == DeferredProgress::Expire {
-                                    state.setups.expire_unstarted(&pending.operation)
-                                } else {
-                                    state.setup(pending.operation, pending.authentication, pending.tools).await
-                                };
-                                if let Some(waiter) = pending.waiter {
-                                    let _ = waiter.result.send(outcome);
-                                }
+                        let now = tokio::time::Instant::now();
+                        if state.refresh_safe() && deferred[0].may_apply(now) {
+                            let pending = deferred.remove(0);
+                            let outcome = state.setup(pending.operation, pending.authentication, pending.tools, pending.expires_at).await;
+                            if let Some(waiter) = pending.waiter {
+                                let _ = waiter.send(outcome);
                             }
                         }
                         continue;
                     },
+                    command = receiver.recv() => match command { Some(c)=>c, None=>break },
                 };
                 match command {
                     Command::Preparation(result) => {
@@ -522,8 +535,13 @@ impl NativeOwner {
                     Command::StopOperation(id, target, result) => {
                         let _ = result.send(state.stop_operation(&id, &target));
                     }
-                    Command::Setup(operation, authentication, tools, result) => {
+                    Command::Setup(operation, expires_at, authentication, tools, result) => {
                         discard_withdrawn_setups(&mut deferred);
+                        expire_deferred_setups(
+                            &mut deferred,
+                            &mut state.setups,
+                            tokio::time::Instant::now(),
+                        );
                         if !setup_route_open(tools.as_ref()) {
                             let _ = result.send(Err(Error::DeliveryUncertain));
                             continue;
@@ -544,11 +562,19 @@ impl NativeOwner {
                         }) {
                             if pending.operation != operation {
                                 let _ = result.send(Err(Error::OperationConflict));
-                            } else if pending.waiter.is_none() {
-                                pending.waiter = Some(DeferredWaiter::new(result));
+                            } else if pending
+                                .waiter
+                                .as_ref()
+                                .is_none_or(oneshot::Sender::is_closed)
+                            {
+                                pending.waiter = Some(result);
                             } else {
                                 let _ = result.send(Ok(NativeSetupObservation::PossibleForwarding));
                             }
+                            continue;
+                        }
+                        if expires_at <= tokio::time::Instant::now() {
+                            let _ = result.send(state.setups.expire_unstarted(&operation));
                             continue;
                         }
                         if state.requires_idle_application(&operation, tools.as_ref())
@@ -557,15 +583,12 @@ impl NativeOwner {
                             if deferred.len() >= 32 {
                                 let _ = result.send(Err(Error::NotAdmitted));
                             } else {
-                                let preserve_external = state.optional_setup_allowed()
-                                    && (state.has_live_external_supply()
-                                        || tools.has_pending_external());
                                 deferred.push(DeferredSetup {
                                     operation,
                                     authentication,
                                     tools,
-                                    waiter: Some(DeferredWaiter::new(result)),
-                                    preserve_external,
+                                    waiter: Some(result),
+                                    expires_at,
                                     next_empty_check: None,
                                     empty_confirmation_pending: false,
                                 });
@@ -574,12 +597,17 @@ impl NativeOwner {
                         }
                         let outcome = tokio::select! {
                             _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
-                            outcome=state.setup(operation,authentication,tools)=>outcome,
+                            outcome=state.setup(operation,authentication,tools,expires_at)=>outcome,
                         };
                         let _ = result.send(outcome);
                     }
                     Command::SetupObservation(request, result) => {
                         discard_withdrawn_setups(&mut deferred);
+                        expire_deferred_setups(
+                            &mut deferred,
+                            &mut state.setups,
+                            tokio::time::Instant::now(),
+                        );
                         let observed = if let Some(pending) = deferred
                             .iter()
                             .find(|pending| pending.operation.operation_id == request.operation_id)
@@ -614,6 +642,15 @@ impl NativeOwner {
                         let outcome = tokio::select! {
                             _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
                             outcome=state.input(operation,expected.is_some(),models.as_ref(),mode)=>outcome,
+                        };
+                        let _ = result.send(outcome);
+                    }
+                    Command::IndependentPrompt(prompt, result) => {
+                        let outcome = tokio::select! {
+                            _ = stopping.cancelled() => Err(Error::DeliveryUncertain),
+                            outcome = tokio::time::timeout_at(prompt.deadline, state.publish_independent(&prompt)) => {
+                                outcome.unwrap_or(Err(Error::DeliveryUncertain))
+                            }
                         };
                         let _ = result.send(outcome);
                     }
@@ -756,7 +793,15 @@ impl NativeOwner {
                 }
             }
             receiver.close();
-            state.retire().await
+            let retired = state.retire().await;
+            match (retired, state.finish_expired_setup_cleanup().await) {
+                (Ok(retired), Ok(())) => Ok(retired),
+                (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+                (Err(primary), Err(cleanup)) => Err(Error::StartAndRetirement {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(cleanup),
+                }),
+            }
         });
         Ok(Self {
             sender,
@@ -858,6 +903,48 @@ impl NativeHandle {
     ) -> Result<NativePromptAcceptance, Error> {
         self.submit_input(operation, Some(owner), Some(models), InputMode::Ordinary)
             .await
+    }
+    /// The native actor releases its publication lane before the SDK wait.
+    /// The journal owns verified insertions independently of this waiter.
+    pub async fn prompt_independently(
+        &self,
+        operation: NativeInputOperation,
+        publication: crate::InputPublication,
+        owner: NativeAuthenticationBinding,
+        models: NativeModelDispatch,
+        expires_at: tokio::time::Instant,
+    ) -> Result<NativePromptAcceptance, Error> {
+        operation.validate()?;
+        let deadline = expires_at.min(tokio::time::Instant::now() + Duration::from_secs(10));
+        if deadline <= tokio::time::Instant::now() {
+            return Err(Error::NotAdmitted);
+        }
+        let bytes = u32::try_from(operation.text.as_str().len()).map_err(|_| Error::NotAdmitted)?;
+        let payload = self
+            .payload_budget
+            .clone()
+            .try_acquire_many_owned(bytes)
+            .map_err(|_| Error::NotAdmitted)?;
+        let (result, rx) = oneshot::channel();
+        self.sender
+            .try_send(Command::IndependentPrompt(
+                IndependentPrompt {
+                    operation,
+                    publication,
+                    owner,
+                    models,
+                    deadline,
+                    _payload: payload,
+                },
+                result,
+            ))
+            .map_err(|_| Error::NotAdmitted)?;
+        tokio::time::timeout_at(deadline, async {
+            let pending = rx.await.map_err(|_| Error::Process)??;
+            pending.await
+        })
+        .await
+        .unwrap_or(Err(Error::DeliveryUncertain))
     }
     /// A restart may only start a fresh turn. Never steer a concurrent input.
     pub async fn resume_interrupted_work(
@@ -1059,7 +1146,9 @@ struct State {
     answers: AnswerRegistry,
     credential_write: Option<JoinHandle<Result<NativeCredentials, Error>>>,
     project_write: Option<JoinHandle<Result<(), Error>>>,
+    preparing_tools: Option<JoinHandle<Result<crate::NativeToolProvision, Error>>>,
     pending_tools: Option<crate::NativeToolProvision>,
+    expired_setup_cleanup: Option<JoinHandle<Result<(), Error>>>,
     cleanup_errors: Vec<Error>,
 }
 
@@ -1133,8 +1222,8 @@ struct DeferredSetup {
     operation: NativeSetupOperation,
     authentication: Arc<dyn NativeAuthenticationProvider>,
     tools: Arc<dyn crate::NativeToolsProvider>,
-    waiter: Option<DeferredWaiter>,
-    preserve_external: bool,
+    waiter: Option<oneshot::Sender<Result<NativeSetupObservation, Error>>>,
+    expires_at: tokio::time::Instant,
     next_empty_check: Option<tokio::time::Instant>,
     empty_confirmation_pending: bool,
 }
@@ -1149,52 +1238,30 @@ fn discard_withdrawn_setups(deferred: &mut Vec<DeferredSetup>) {
         // This unstarted local attempt must not produce a terminal report on
         // the successor route. The exact server operation is still pending.
         if let Some(waiter) = pending.waiter.take() {
-            let _ = waiter.result.send(Err(Error::DeliveryUncertain));
+            let _ = waiter.send(Err(Error::DeliveryUncertain));
         }
         false
     });
 }
-struct DeferredWaiter {
-    result: oneshot::Sender<Result<NativeSetupObservation, Error>>,
-    deadline: tokio::time::Instant,
-}
-impl DeferredWaiter {
-    fn new(result: oneshot::Sender<Result<NativeSetupObservation, Error>>) -> Self {
-        Self {
-            result,
-            deadline: tokio::time::Instant::now() + Duration::from_secs(300),
+fn expire_deferred_setups(
+    deferred: &mut Vec<DeferredSetup>,
+    setups: &mut SetupRegistry,
+    now: tokio::time::Instant,
+) {
+    deferred.retain_mut(|pending| {
+        if now < pending.expires_at {
+            return true;
         }
-    }
-}
-#[derive(PartialEq, Eq, Debug)]
-enum DeferredProgress {
-    Wait,
-    ReleaseWaiter,
-    Apply,
-    Expire,
+        let outcome = setups.expire_unstarted(&pending.operation);
+        if let Some(waiter) = pending.waiter.take() {
+            let _ = waiter.send(outcome);
+        }
+        false
+    });
 }
 impl DeferredSetup {
-    fn progress(&self, now: tokio::time::Instant, safe: bool) -> DeferredProgress {
-        let expired = self
-            .waiter
-            .as_ref()
-            .is_some_and(|waiter| waiter.deadline <= now);
-        // Timing out an observer cannot revoke the external selection of a
-        // turn which still owns physical work. Preserve the unstarted setup
-        // in the existing bounded queue until its normal application fence.
-        match (self.preserve_external, expired, safe) {
-            (false, true, _) => DeferredProgress::Expire,
-            (_, _, true) => DeferredProgress::Apply,
-            (true, true, false) => DeferredProgress::ReleaseWaiter,
-            (_, _, false) => DeferredProgress::Wait,
-        }
-    }
-    fn release_waiter(&mut self) {
-        if let Some(waiter) = self.waiter.take() {
-            let _ = waiter
-                .result
-                .send(Ok(NativeSetupObservation::PossibleForwarding));
-        }
+    fn may_apply(&self, now: tokio::time::Instant) -> bool {
+        now < self.expires_at && !self.empty_confirmation_pending
     }
 }
 #[derive(Clone, Copy)]
@@ -1229,9 +1296,9 @@ struct Live {
     preparation: crate::NativePreparationObservation,
     requested_supply: HarnessSupply,
     applied_supply: HarnessSupply,
-    _launch: tempfile::TempDir,
+    launch: Arc<tempfile::TempDir>,
     task_guidance: Option<TaskGuidance>,
-    task_skill: Option<task_guidance::ManagedSkill>,
+    task_skill: Option<Arc<task_guidance::ManagedSkill>>,
     capture: crate::CaptureLog,
     observations: Arc<Observations>,
     _authentication: NativeAuthenticationBinding,
@@ -1243,6 +1310,7 @@ struct Live {
     github_profile: crate::NativeGitHubProfile,
 }
 struct StartConfiguration<'a> {
+    expires_at: tokio::time::Instant,
     scope: &'a crate::NativeToolScope,
     instructions: &'a chapchoo_domain::ProjectInstructions,
     tool_catalog: &'a [u8],
@@ -1250,6 +1318,53 @@ struct StartConfiguration<'a> {
     empty_scope: bool,
 }
 impl State {
+    fn retain_expired_setup_cleanup(
+        &mut self,
+        cleanup: impl std::future::Future<Output = Result<(), Error>> + Send + 'static,
+    ) {
+        self.expired_setup_cleanup = Some(tokio::spawn(cleanup));
+    }
+
+    async fn finish_expired_setup_cleanup(&mut self) -> Result<(), Error> {
+        let Some(cleanup) = self.expired_setup_cleanup.as_mut() else {
+            return Ok(());
+        };
+        let result = cleanup.await;
+        self.expired_setup_cleanup = None;
+        result.map_err(|_| Error::RetirementUnknown)?
+    }
+
+    async fn provision_for_start(
+        &mut self,
+        provider: Arc<dyn crate::NativeToolsProvider>,
+        binding: NativeAuthenticationBinding,
+        expires_at: tokio::time::Instant,
+    ) -> Result<(), Error> {
+        self.preparing_tools = Some(tokio::spawn(async move {
+            provider
+                .provide(&binding)
+                .await
+                .map_err(Error::ToolsProvision)
+        }));
+        let provisioning = self.preparing_tools.as_mut().ok_or(Error::Process)?;
+        self.pending_tools = match tokio::time::timeout_at(expires_at, provisioning).await {
+            Ok(result) => {
+                self.preparing_tools = None;
+                Some(result.map_err(|_| Error::Process)??)
+            }
+            Err(_) => {
+                let provisioning = self.preparing_tools.take().ok_or(Error::Process)?;
+                self.retain_expired_setup_cleanup(async move {
+                    let mut provision = provisioning.await.map_err(|_| Error::Process)??;
+                    provision.close();
+                    provision.finish().await.map_err(Error::ToolsCleanup)
+                });
+                return Err(Error::NotAdmitted);
+            }
+        };
+        Ok(())
+    }
+
     async fn captured_source(&mut self) -> Result<Option<crate::CaptureLog>, Error> {
         if let Some(capture) = &self.retained_capture {
             return Ok(Some(capture.clone()));
@@ -1328,6 +1443,56 @@ impl State {
         self.inputs
             .completed(&operation.operation_id, outcome.clone())?;
         Ok(outcome)
+    }
+
+    async fn publish_independent(
+        &self,
+        prompt: &IndependentPrompt,
+    ) -> Result<crate::NativeAuthenticationFuture<'static, NativePromptAcceptance>, Error> {
+        let IndependentPrompt {
+            operation,
+            publication,
+            owner,
+            models,
+            deadline,
+            ..
+        } = prompt;
+        let live = self.live.as_ref().ok_or(Error::NotAdmitted)?;
+        let session = live.session.as_ref().ok_or(Error::NotAdmitted)?;
+        if self.blocked
+            || *deadline <= tokio::time::Instant::now()
+            || live.protocol.is_finished()
+            || session.is_closed()
+            || !authentication::same_application(&live._authentication, owner)
+            || owner.agent_id != publication.agent_id
+            || owner.conversation_id != publication.conversation_id
+            || owner.execution_id != publication.execution_id
+            || operation.operation_id != publication.operation_id
+            || live.capture.snapshot()? != operation.target.snapshot
+            || session.id() != operation.target.native_session.as_str()
+        {
+            return Err(Error::NotAdmitted);
+        }
+        if let Some(pending) =
+            session.steer_verified(&operation.text, &models.route, (publication, *deadline))?
+        {
+            return Ok(Box::pin(async move {
+                Ok(NativePromptAcceptance::Inserted {
+                    native_message_id: pending.await?,
+                })
+            }));
+        }
+        let pending = model_selection::enqueue_prompt(
+            live,
+            model_selection::PromptKind::Ordinary { managed: true },
+            &operation.operation_id,
+            &operation.text,
+            Some(models),
+            None,
+            Some((publication, *deadline)),
+        )
+        .await?;
+        Ok(Box::pin(pending))
     }
     async fn dispatch_task(
         &mut self,
@@ -1476,6 +1641,9 @@ impl State {
         tools: Arc<dyn crate::NativeToolsProvider>,
         config: StartConfiguration<'_>,
     ) -> Result<NativeConversationId, Error> {
+        if config.expires_at <= tokio::time::Instant::now() {
+            return Err(Error::NotAdmitted);
+        }
         if self.blocked {
             return Err(Error::RetirementUnknown);
         }
@@ -1527,7 +1695,10 @@ impl State {
             }
             if let Some(material) = tools.task_guidance() {
                 live.task_guidance = Some(material.clone());
-                let _ = task_guidance::apply(live).await;
+                task_guidance::apply_during_setup(live, config.expires_at).await;
+            }
+            if config.expires_at <= tokio::time::Instant::now() {
+                return Err(Error::NotAdmitted);
             }
             live.setup_connection_id = tools.setup_connection_id().map(str::to_owned);
             return Ok(native_session);
@@ -1571,50 +1742,57 @@ impl State {
         tools: Arc<dyn crate::NativeToolsProvider>,
         config: StartConfiguration<'_>,
     ) -> Result<NativeConversationId, Error> {
-        let (applied, effective_supply, transport) = match &mut self.preparer {
-            RuntimePreparation::Hosted(preparer) => (
-                RuntimeInstallation::Hosted(preparer.prepare(&supply).await?),
-                supply.clone(),
-                Transport::for_supply(&supply),
-            ),
-            #[cfg(target_os = "macos")]
-            RuntimePreparation::Mac { preparer, source } => {
-                let selected = source()?;
-                (
-                    RuntimeInstallation::Mac(preparer.prepare(&self.storage, &selected).await?),
-                    selected,
-                    Transport::CodexAppServer,
-                )
+        let expires_at = config.expires_at;
+        let preparation = async {
+            match &mut self.preparer {
+                RuntimePreparation::Hosted(preparer) => Ok::<_, Error>((
+                    RuntimeInstallation::Hosted(preparer.prepare(&supply).await?),
+                    supply.clone(),
+                    Transport::for_supply(&supply),
+                )),
+                #[cfg(target_os = "macos")]
+                RuntimePreparation::Mac { preparer, source } => {
+                    let selected = source()?;
+                    Ok((
+                        RuntimeInstallation::Mac(preparer.prepare(&self.storage, &selected).await?),
+                        selected,
+                        Transport::CodexAppServer,
+                    ))
+                }
             }
         };
+        let (applied, effective_supply, transport) =
+            tokio::time::timeout_at(expires_at, preparation)
+                .await
+                .map_err(|_| Error::NotAdmitted)??;
         let mut preparation = applied.observation();
-        let admitted = authentication
-            .acquire(chapchoo_domain::LaunchCapture {
+        let admitted = tokio::time::timeout_at(
+            expires_at,
+            authentication.acquire(chapchoo_domain::LaunchCapture {
                 snapshot: source.snapshot()?,
                 through: source
                     .current_boundary()?
                     .and_then(|boundary| boundary.through),
-            })
-            .await?;
-        authentication.check(&admitted.binding).await?;
+            }),
+        )
+        .await
+        .map_err(|_| Error::NotAdmitted)??;
+        tokio::time::timeout_at(expires_at, authentication.check(&admitted.binding))
+            .await
+            .map_err(|_| Error::NotAdmitted)??;
         let binding = admitted.binding;
         if !config.scope.matches(&binding) {
             return Err(Error::Authentication);
         }
-        self.pending_tools = Some(
-            tools
-                .provide(&binding)
-                .await
-                .map_err(Error::ToolsProvision)?,
-        );
+        self.provision_for_start(tools.clone(), binding.clone(), expires_at)
+            .await?;
         // Only the qualified App Server path may expose external tools.
         // The stock ACP permission path remains unchanged for built-ins.
         if matches!(transport, Transport::CodexAppServer) {
-            self.pending_tools
-                .as_mut()
-                .ok_or(Error::Process)?
-                .complete_optional()
+            let provision = self.pending_tools.as_mut().ok_or(Error::Process)?;
+            tokio::time::timeout_at(expires_at, provision.complete_optional())
                 .await
+                .map_err(|_| Error::NotAdmitted)?
                 .map_err(Error::ToolsProvision)?;
         }
         let storage = self.storage.clone();
@@ -1628,11 +1806,24 @@ impl State {
             }
             Ok(credentials)
         }));
-        let written = self.credential_write.as_mut().ok_or(Error::Process)?.await;
-        self.credential_write = None;
-        let credentials = written.map_err(|_| Error::Storage)??;
+        let publication = self.credential_write.as_mut().ok_or(Error::Process)?;
+        let credentials = match tokio::time::timeout_at(expires_at, publication).await {
+            Ok(result) => {
+                self.credential_write = None;
+                result.map_err(|_| Error::Storage)??
+            }
+            Err(_) => {
+                let publication = self.credential_write.take().ok_or(Error::Storage)?;
+                self.retain_expired_setup_cleanup(async move {
+                    publication.await.map_err(|_| Error::Storage)?.map(|_| ())
+                });
+                return Err(Error::NotAdmitted);
+            }
+        };
         let api_key_source = credentials.initial_api_key().map(|_| binding.source);
-        authentication.check(&binding).await?;
+        tokio::time::timeout_at(expires_at, authentication.check(&binding))
+            .await
+            .map_err(|_| Error::NotAdmitted)??;
         let launch = tempfile::Builder::new()
             .prefix("launch-")
             .tempdir_in(self.storage.temporary())
@@ -1730,6 +1921,9 @@ impl State {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if config.expires_at <= tokio::time::Instant::now() {
+            return Err(Error::NotAdmitted);
+        }
         let mut child = command.spawn().map_err(|_| match transport {
             Transport::CodexAppServer => Error::CodexSpawnFailed,
             Transport::Acp => Error::Process,
@@ -1739,7 +1933,7 @@ impl State {
         #[cfg(target_os = "macos")]
         if let Some(PhysicalRuntime::Mac(scope)) = &mut self.scope {
             scope
-                .track(child.id().ok_or(Error::Process)?, &self.storage)
+                .track(child.id().ok_or(Error::Process)?, &self.storage, expires_at)
                 .await?;
         }
         let stdin = child.stdin.take().ok_or(Error::Process)?;
@@ -1755,7 +1949,7 @@ impl State {
         let done = CancellationToken::new();
         let ended = CancellationToken::new();
         let completion = ended.clone();
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let deadline = (tokio::time::Instant::now() + Duration::from_secs(30)).min(expires_at);
         let (pending, protocol) = match transport {
             Transport::CodexAppServer => {
                 let (connection, driver) = app_server::Connection::connect(
@@ -1838,7 +2032,7 @@ impl State {
             preparation,
             requested_supply: supply,
             applied_supply: effective_supply,
-            _launch: launch,
+            launch: Arc::new(launch),
             task_guidance: tools.task_guidance().cloned(),
             task_skill: None,
             capture: source,
@@ -1877,7 +2071,7 @@ impl State {
             }
         })
         .await
-        .map_err(|_| Error::Protocol)??;
+        .map_err(|_| Error::RetirementUnknown)??;
         let id =
             NativeConversationId::parse(session.id().to_owned()).map_err(|_| Error::Protocol)?;
         self.live
@@ -1900,14 +2094,26 @@ impl State {
         provision.bind_external(target.clone(), preparation.as_ref());
         tokio::time::timeout_at(deadline, provision.verify())
             .await
-            .map_err(|_| Error::ProtocolRejected {
-                stage: crate::ProtocolStage::ServerTools,
-                code: -32603,
+            .map_err(|_| {
+                if expires_at <= tokio::time::Instant::now() {
+                    Error::RetirementUnknown
+                } else {
+                    Error::ProtocolRejected {
+                        stage: crate::ProtocolStage::ServerTools,
+                        code: -32603,
+                    }
+                }
             })?
             .map_err(Error::ToolsVerification)?;
+        if expires_at <= tokio::time::Instant::now() {
+            return Err(Error::RetirementUnknown);
+        }
         live.observations.enable_normal_endings()?;
-        provision.bind_verified_target(target);
-        let _ = task_guidance::apply(live).await;
+        provision.bind_verified_target(target, live.capture.clone());
+        task_guidance::apply_during_setup(live, deadline).await;
+        if expires_at <= tokio::time::Instant::now() {
+            return Err(Error::RetirementUnknown);
+        }
         Ok(id)
     }
     async fn respond_to(
@@ -1939,6 +2145,17 @@ impl State {
         self.project_write = None;
         if let Err(error) = project_publication {
             self.cleanup_errors.push(error);
+        }
+        if let Some(preparation) = &mut self.preparing_tools {
+            match preparation
+                .await
+                .map_err(|_| Error::Process)
+                .and_then(|result| result)
+            {
+                Ok(provision) => self.pending_tools = Some(provision),
+                Err(error) => self.cleanup_errors.push(error),
+            }
+            self.preparing_tools = None;
         }
         if let Some(tools) = &self.pending_tools {
             tools.close();
@@ -2203,7 +2420,7 @@ mod tests {
     }
 
     #[test]
-    fn deferred_refresh_keeps_work_only_on_its_exact_current_route()
+    fn deferred_refresh_expires_on_its_own_deadline_and_keeps_route_ownership()
     -> Result<(), Box<dyn std::error::Error>> {
         struct UnusedAuth;
         impl NativeAuthenticationProvider for UnusedAuth {
@@ -2235,7 +2452,7 @@ mod tests {
         let first = ContinuationRouteLease::open();
         let (result, mut observer) = oneshot::channel();
         let now = tokio::time::Instant::now();
-        let mut pending = DeferredSetup {
+        let pending = DeferredSetup {
             operation: NativeSetupOperation {
                 operation_id: "fixture-refresh".into(),
                 scope: crate::NativeToolScope {
@@ -2253,40 +2470,54 @@ mod tests {
             },
             authentication: Arc::new(UnusedAuth),
             tools: Arc::new(RoutedTools(first.route())),
-            waiter: Some(DeferredWaiter {
-                result,
-                deadline: now + Duration::from_secs(300),
-            }),
-            preserve_external: true,
+            waiter: Some(result),
+            expires_at: now + Duration::from_secs(300),
+            next_empty_check: None,
+            empty_confirmation_pending: true,
+        };
+        let operation = pending.operation.clone();
+        let authentication = pending.authentication.clone();
+        let mut setups = SetupRegistry::default();
+        let mut queue = vec![pending];
+        let deadline = now + Duration::from_secs(300);
+        expire_deferred_setups(&mut queue, &mut setups, deadline - Duration::from_secs(1));
+        assert_eq!(queue.len(), 1);
+        assert!(!queue[0].may_apply(now));
+        expire_deferred_setups(&mut queue, &mut setups, deadline);
+        assert!(queue.is_empty());
+        assert!(matches!(
+            observer.try_recv()?,
+            Ok(NativeSetupObservation::Failed(
+                NativeSetupFailure::NotAdmitted
+            ))
+        ));
+        assert!(matches!(
+            setups.recover(&operation)?,
+            Some(NativeSetupObservation::Failed(
+                NativeSetupFailure::NotAdmitted
+            ))
+        ));
+
+        let (result, mut old_waiter) = oneshot::channel();
+        let pending = DeferredSetup {
+            operation: NativeSetupOperation {
+                operation_id: "fixture-route-refresh".into(),
+                ..operation
+            },
+            authentication,
+            tools: Arc::new(RoutedTools(first.route())),
+            waiter: Some(result),
+            expires_at: deadline,
             next_empty_check: None,
             empty_confirmation_pending: false,
         };
-        assert_eq!(pending.progress(now, false), DeferredProgress::Wait);
-        let late = now + Duration::from_secs(301);
-        pending.preserve_external = false;
-        assert_eq!(pending.progress(late, false), DeferredProgress::Expire);
-        pending.preserve_external = true;
-        assert_eq!(
-            pending.progress(late, false),
-            DeferredProgress::ReleaseWaiter
-        );
-        pending.release_waiter();
-        assert!(matches!(
-            observer.try_recv()?,
-            Ok(NativeSetupObservation::PossibleForwarding)
-        ));
-        assert_eq!(pending.progress(late, false), DeferredProgress::Wait);
-        assert_eq!(pending.progress(late, true), DeferredProgress::Apply);
-        assert_eq!(pending.operation.operation_id, "fixture-refresh");
-        let (result, mut old_waiter) = oneshot::channel();
-        pending.waiter = Some(DeferredWaiter::new(result));
         let next = ContinuationRouteLease::open();
         let successor = DeferredSetup {
             operation: pending.operation.clone(),
             authentication: pending.authentication.clone(),
             tools: Arc::new(RoutedTools(next.route())),
             waiter: None,
-            preserve_external: true,
+            expires_at: pending.expires_at,
             next_empty_check: None,
             empty_confirmation_pending: false,
         };
@@ -2298,8 +2529,9 @@ mod tests {
             old_waiter.try_recv()?,
             Err(Error::DeliveryUncertain)
         ));
-        assert_eq!(queue[0].operation.operation_id, "fixture-refresh");
-        assert_eq!(queue[0].progress(late, true), DeferredProgress::Apply);
+        assert_eq!(queue[0].operation.operation_id, "fixture-route-refresh");
+        assert!(queue[0].may_apply(now));
+        assert!(!queue[0].may_apply(deadline));
         Ok(())
     }
     #[test]

@@ -299,6 +299,7 @@ mod tests {
                 connection_id: "r".repeat(128),
             }),
             operation: Some(wire::InputCommand {
+                publication: None,
                 agent_id: "a".repeat(128),
                 conversation_id: "c".repeat(128),
                 operation_id: "o".repeat(128),

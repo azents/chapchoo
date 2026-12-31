@@ -7,11 +7,14 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
 };
 
 pub(super) const NAME: &str = "chapchoo-agent-tasks";
 const FILE: &str = "SKILL.md";
 const LIMIT: usize = 16 * 1024;
+const SETUP_BUDGET: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy)]
 pub(super) struct TaskInput<'a> {
@@ -51,14 +54,15 @@ impl TaskGuidance {
 }
 
 pub(super) struct ManagedSkill {
-    directory: tempfile::TempDir,
+    directory: PathBuf,
+    launch: Arc<tempfile::TempDir>,
     material: TaskGuidance,
     identity: (u64, u64),
 }
 
 impl ManagedSkill {
     /// Stage the complete version in this launch's private runtime area.
-    pub(super) fn stage(parent: &Path, material: TaskGuidance) -> Result<Self, Error> {
+    fn stage(launch: Arc<tempfile::TempDir>, material: TaskGuidance) -> Result<Self, Error> {
         fn write(path: &Path, content: &str) -> std::io::Result<(u64, u64)> {
             let mut file = fs::OpenOptions::new()
                 .create_new(true)
@@ -72,7 +76,7 @@ impl ManagedSkill {
         }
         let staged = tempfile::Builder::new()
             .prefix(&format!("task-guidance-v{}-", material.revision))
-            .tempdir_in(parent)
+            .tempdir_in(launch.path())
             .map_err(|_| crate::Error::Storage)?;
         let directory = staged.path().join(NAME);
         fs::DirBuilder::new()
@@ -84,7 +88,8 @@ impl ManagedSkill {
         let identity =
             write(&directory.join(FILE), &material.content).map_err(|_| crate::Error::Storage)?;
         let skill = Self {
-            directory: staged,
+            directory: staged.keep(),
+            launch,
             material,
             identity,
         };
@@ -97,14 +102,21 @@ impl ManagedSkill {
     }
 
     pub(super) fn root(&self) -> &Path {
-        self.directory.path()
+        &self.directory
     }
 
     pub(super) fn path(&self) -> PathBuf {
         self.root().join(NAME).join(FILE)
     }
 
-    pub(super) fn verify(&self) -> Result<(), Error> {
+    pub(super) async fn verify_on_disk(self: &Arc<Self>) -> Result<(), Error> {
+        let skill = self.clone();
+        tokio::task::spawn_blocking(move || skill.verify())
+            .await
+            .map_err(|_| Error::Storage)?
+    }
+
+    fn verify(&self) -> Result<(), Error> {
         use rustix::fs::{Mode, OFlags, open, openat};
         let directory_flags =
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -142,6 +154,31 @@ impl ManagedSkill {
     }
 }
 
+impl Drop for ManagedSkill {
+    fn drop(&mut self) {
+        let directory = std::mem::take(&mut self.directory);
+        let launch = self.launch.clone();
+        let cleanup = move || {
+            let _ = fs::remove_dir_all(directory);
+            drop(launch);
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(cleanup);
+        } else {
+            cleanup();
+        }
+    }
+}
+
+pub(super) async fn apply_during_setup(live: &mut super::Live, deadline: tokio::time::Instant) {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    // Leave at least one budget for the required setup and its confirmation.
+    if remaining < SETUP_BUDGET * 2 {
+        return;
+    }
+    let _ = tokio::time::timeout(SETUP_BUDGET, apply(live)).await;
+}
+
 pub(super) async fn apply(live: &mut super::Live) -> Result<(), Error> {
     use super::session::Session;
 
@@ -151,21 +188,23 @@ pub(super) async fn apply(live: &mut super::Live) -> Result<(), Error> {
     let Some(Session::AppServer(thread)) = &live.session else {
         return Err(Error::NotAdmitted);
     };
-    if live
-        .task_skill
-        .as_ref()
-        .is_some_and(|skill| skill.matches(material) && skill.verify().is_ok())
+    if let Some(skill) = &live.task_skill
+        && skill.matches(material)
+        && skill.verify_on_disk().await.is_ok()
     {
         return Ok(());
     }
     if live.observations.current()?.work.is_some() {
         return Err(Error::NotAdmitted);
     }
-    let private_root = live._launch.path().to_owned();
+    // The filesystem operation may finish after its bounded caller exits.
+    let launch = live.launch.clone();
     let material = material.clone();
-    let skill = tokio::task::spawn_blocking(move || ManagedSkill::stage(&private_root, material))
-        .await
-        .map_err(|_| Error::Storage)??;
+    let skill = Arc::new(
+        tokio::task::spawn_blocking(move || ManagedSkill::stage(launch, material))
+            .await
+            .map_err(|_| Error::Storage)??,
+    );
     tokio::time::timeout(
         std::time::Duration::from_secs(3),
         thread.verify_task_skill(&skill),
@@ -183,16 +222,16 @@ mod tests {
     #[test]
     fn tampered_guidance_is_rejected_and_a_fresh_version_can_be_staged()
     -> Result<(), Box<dyn std::error::Error>> {
-        let launch = tempfile::tempdir()?;
+        let launch = Arc::new(tempfile::tempdir()?);
         let content = "---\nname: chapchoo-agent-tasks\ndescription: Fixture\n---\nTest guidance.";
         let hash = Sha256::digest(content.as_bytes()).into();
         let material = TaskGuidance::new(1, content.to_owned(), hash)?;
-        let first = ManagedSkill::stage(launch.path(), material.clone())?;
+        let first = ManagedSkill::stage(launch.clone(), material.clone())?;
         first.verify()?;
         fs::write(first.path(), "Modified.")?;
         assert!(matches!(first.verify(), Err(Error::Integrity)));
 
-        let repaired = ManagedSkill::stage(launch.path(), material)?;
+        let repaired = ManagedSkill::stage(launch.clone(), material)?;
         repaired.verify()?;
         assert_ne!(first.path(), repaired.path());
         assert_eq!(fs::read_to_string(first.path())?, "Modified.");

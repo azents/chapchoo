@@ -546,6 +546,32 @@ async fn exercise_independent_results(
         ConversationForwardingAdmission::Existing(_)
     ));
     assert!(matches!(
+        store.connector_input_chunk(&source, &original, 0).await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(matches!(
+        store
+            .connector_independent_input_chunk(
+                &source,
+                &original,
+                0,
+                &authority.claim_id,
+                first.expires_at() + 1
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+    let chunk = store
+        .connector_independent_input_chunk(
+            &source,
+            &original,
+            0,
+            &authority.claim_id,
+            first.expires_at(),
+        )
+        .await?;
+    assert_eq!(chunk.bytes, first.text.as_str().as_bytes());
+    assert!(matches!(
         store
             .complete_conversation_input_forwarding(
                 &source,

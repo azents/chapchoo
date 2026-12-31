@@ -7,6 +7,9 @@ use chapchoo_persistence::{
 
 const WITHDRAW_SELECTION: &str = "CREATE TEMP TABLE fixture_authentication_backup AS SELECT * FROM agent_authentication_selections WHERE agent_id=(SELECT id FROM agents WHERE handle='chat-fixture'); DELETE FROM agent_authentication_selections WHERE agent_id=(SELECT id FROM agents WHERE handle='chat-fixture')";
 const RESTORE_SELECTION: &str = "INSERT INTO agent_authentication_selections SELECT * FROM fixture_authentication_backup; DROP TABLE fixture_authentication_backup";
+const STOP_COMPUTER: &str = "UPDATE computers SET desired_state='STOPPED' WHERE id=(SELECT computer_id FROM agents WHERE handle='chat-fixture')";
+const START_COMPUTER: &str = "UPDATE computers SET desired_state='RUNNING' WHERE id=(SELECT computer_id FROM agents WHERE handle='chat-fixture')";
+const EXPIRE_STARTUP: &str = "UPDATE conversation_startups SET admitted_at=admitted_at-300001 WHERE conversation_id IN (SELECT c.id FROM conversations c JOIN agents a ON a.id=c.agent_id WHERE a.handle='chat-fixture')";
 
 async fn missing_authentication(store: &Store, f: &Fixture) -> Result<(), TestError> {
     let route = store
@@ -56,7 +59,7 @@ async fn missing_authentication(store: &Store, f: &Fixture) -> Result<(), TestEr
 async fn exercise(
     store: &Store,
     f: &Fixture,
-    mut set_desired: impl FnMut(&str) -> Result<(), TestError>,
+    mut execute_fixture_sql: impl FnMut(&str) -> Result<(), TestError>,
 ) -> Result<(), TestError> {
     let owner = f.owner.digest();
     let key = f.connector.digest();
@@ -84,6 +87,29 @@ async fn exercise(
         .await?
         .ok_or("Missing empty conversation")?;
     assert!(matches!(empty.source, ConversationSource::NotStarted));
+    let Some(Startup::Dispatch {
+        operation_id: unchecked,
+        ..
+    }) = store
+        .admit_connection_startup(computer, &route)
+        .await?
+        .pop()
+    else {
+        return Err("Missing unstarted generation".into());
+    };
+    execute_fixture_sql(EXPIRE_STARTUP)?;
+    store.sweep_expirations(0).await?;
+    let unstarted = store
+        .connection_startup(&owner, &f.agent.id, f.now)
+        .await?
+        .ok_or("Missing unstarted generation after expiry")?;
+    assert_eq!(unstarted.operation_id, unchecked);
+    assert_eq!(
+        unstarted.facts.state,
+        State::Known(Outcome::Failed(
+            chapchoo_persistence::ConversationPreparationFailure::NotAdmitted
+        ))
+    );
     let (one, two) = tokio::join!(
         store.admit_connection_startup(computer, &route),
         store.admit_connection_startup(computer, &route),
@@ -96,17 +122,19 @@ async fn exercise(
         context,
         fresh_native_allowed,
         require_retained_source,
+        expires_at,
         ..
     } = first
     else {
         return Err("Expected initial startup".into());
     };
     assert_eq!(conversation_id, empty.id);
+    assert_ne!(operation_id, unchecked);
     assert!(matches!(context, ConnectionStartupContext::Initial));
     assert!(fresh_native_allowed);
     assert!(!require_retained_source);
     assert!(
-        matches!(two?.pop(), Some(Startup::Dispatch { operation_id: same, .. }) if same == operation_id)
+        matches!(two?.pop(), Some(Startup::Dispatch { operation_id: same, expires_at: original, .. }) if same == operation_id && original == expires_at)
     );
     assert!(
         store
@@ -147,7 +175,7 @@ async fn exercise(
     );
     // A stop after any prior dispatch cannot turn unknown effects into a safe
     // fresh grant. Native dequeue checks the current desired state as well.
-    set_desired("STOPPED")?;
+    execute_fixture_sql(STOP_COMPUTER)?;
     assert!(
         !store
             .connection_startup_may_dispatch(computer, &route, &operation_id)
@@ -180,7 +208,7 @@ async fn exercise(
             .state,
         State::PossibleForwarding
     );
-    set_desired("RUNNING")?;
+    execute_fixture_sql(START_COMPUTER)?;
     assert!(
         matches!(store.admit_connection_startup(computer, &route).await?.pop(), Some(Startup::Dispatch { operation_id: same, .. }) if same == operation_id)
     );
@@ -325,6 +353,81 @@ async fn exercise(
         .resolve_connector_route(computer)
         .await?
         .ok_or("Missing new route")?;
+    let Some(Startup::Dispatch {
+        operation_id: expired,
+        ..
+    }) = store
+        .admit_connection_startup(computer, &next_route)
+        .await?
+        .pop()
+    else {
+        return Err("Missing startup generation to expire".into());
+    };
+    let expired_draft = Draft {
+        operation_id: &expired,
+        ..draft
+    };
+    store
+        .check_conversation_input_preparation(
+            &next_source,
+            &expired_draft,
+            &requested_supply,
+            None,
+            Some(&target),
+        )
+        .await?;
+    execute_fixture_sql(EXPIRE_STARTUP)?;
+    assert!(
+        !store
+            .connection_startup_may_dispatch(computer, &next_route, &expired)
+            .await?
+    );
+    assert!(matches!(
+        store
+            .check_conversation_input_preparation(
+                &next_source,
+                &expired_draft,
+                &requested_supply,
+                None,
+                Some(&target)
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let expired_report =
+        Outcome::Failed(chapchoo_persistence::ConversationPreparationFailure::RetirementUnknown);
+    store
+        .complete_conversation_input_preparation(&next_source, &expired_draft, &expired_report)
+        .await?;
+    store.sweep_expirations(0).await?;
+    store
+        .complete_conversation_input_preparation(&next_source, &expired_draft, &expired_report)
+        .await?;
+    let expired_observation = store
+        .connection_startup(&owner, &f.agent.id, f.now)
+        .await?
+        .ok_or("Missing expired generation")?;
+    assert_eq!(expired_observation.operation_id, expired);
+    assert_eq!(
+        expired_observation.facts.state,
+        State::Known(Outcome::Failed(
+            chapchoo_persistence::ConversationPreparationFailure::RetirementUnknown,
+        ))
+    );
+    let never_published =
+        Outcome::Failed(chapchoo_persistence::ConversationPreparationFailure::NotAdmitted);
+    store
+        .complete_conversation_input_preparation(&next_source, &expired_draft, &never_published)
+        .await?;
+    assert_eq!(
+        store
+            .connection_startup(&owner, &f.agent.id, f.now)
+            .await?
+            .ok_or("Missing expired startup with late evidence")?
+            .facts
+            .state,
+        State::Known(never_published)
+    );
     let resumed = store
         .admit_connection_startup(computer, &next_route)
         .await?
@@ -344,6 +447,17 @@ async fn exercise(
         return Err("Expected exact retained resume on replacement connection".into());
     };
     assert_ne!(resume_id, operation_id);
+    assert_ne!(resume_id, expired);
+    assert!(matches!(
+        store
+            .complete_conversation_input_preparation(
+                &next_source,
+                &expired_draft,
+                &Outcome::SessionReady(target.clone())
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
     assert_eq!(resumed_snapshot, target.snapshot);
     assert_eq!(resumed_native, target.native_session);
     let resume_draft = Draft {
@@ -483,9 +597,8 @@ fn sqlite_connection_startup_and_first_input() -> Result<(), TestError> {
     connection.batch_execute(WITHDRAW_SELECTION)?;
     runtime.block_on(missing_authentication(&store, &f))?;
     connection.batch_execute(RESTORE_SELECTION)?;
-    runtime.block_on(exercise(&store, &f, |desired| {
-        diesel::sql_query("UPDATE computers SET desired_state=? WHERE id=(SELECT computer_id FROM agents WHERE handle='chat-fixture')")
-            .bind::<diesel::sql_types::Text, _>(desired).execute(&mut connection)?;
+    runtime.block_on(exercise(&store, &f, |sql| {
+        connection.batch_execute(sql)?;
         Ok(())
     }))?;
     isolate_pre_chat_migration!(&mut connection, SQLITE_MIGRATIONS);
@@ -529,13 +642,15 @@ fn postgres_connection_startup_and_first_input() -> Result<(), TestError> {
         connection.batch_execute(WITHDRAW_SELECTION)?;
         runtime.block_on(missing_authentication(&store, &f))?;
         connection.batch_execute(RESTORE_SELECTION)?;
-        runtime.block_on(exercise(&store, &f, |desired| {
+        runtime.block_on(exercise(&store, &f, |sql| {
             std::thread::scope(|scope| {
-                scope.spawn(|| -> Result<(), TestError> {
-                    diesel::sql_query("UPDATE computers SET desired_state=$1 WHERE id=(SELECT computer_id FROM agents WHERE handle='chat-fixture')")
-                        .bind::<diesel::sql_types::Text, _>(desired).execute(&mut connection)?;
-                    Ok(())
-                }).join().map_err(|_| "Desired-state fixture worker failed")?
+                scope
+                    .spawn(|| -> Result<(), TestError> {
+                        connection.batch_execute(sql)?;
+                        Ok(())
+                    })
+                    .join()
+                    .map_err(|_| "Startup fixture update failed")?
             })
         }))?;
         isolate_pre_chat_migration!(&mut connection, POSTGRES_MIGRATIONS);

@@ -121,7 +121,12 @@ impl MacScope {
         }
     }
 
-    pub(super) async fn track(&mut self, pid: u32, storage: &NativeStorage) -> Result<(), Error> {
+    pub(super) async fn track(
+        &mut self,
+        pid: u32,
+        storage: &NativeStorage,
+        expires_at: Instant,
+    ) -> Result<(), Error> {
         self.uncertain = true;
         let deadline = Instant::now() + Duration::from_secs(2);
         let root = loop {
@@ -159,6 +164,10 @@ impl MacScope {
         // The App Server cannot touch its workspace before registration.
         if let Some(record) = &storage.record_process {
             record(root)?;
+        }
+        if expires_at <= Instant::now() {
+            self.uncertain = false;
+            return Err(Error::NotAdmitted);
         }
         signal(root, Signal::SIGCONT)?;
         self.uncertain = false;
@@ -267,7 +276,11 @@ mod tests {
             .kill_on_drop(true)
             .spawn()?;
         scope
-            .track(child.id().ok_or("Missing process")?, &storage)
+            .track(
+                child.id().ok_or("Missing process")?,
+                &storage,
+                Instant::now() + Duration::from_secs(2),
+            )
             .await?;
         let process_id = Identity::for_pid(child.id().ok_or("Missing process")?)?;
         assert!(!process_id.exited());

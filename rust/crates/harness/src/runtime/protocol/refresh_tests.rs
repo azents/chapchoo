@@ -58,7 +58,7 @@ async fn live_state_with_scope(
         },
         requested_supply: HarnessSupply::Managed,
         applied_supply: HarnessSupply::Managed,
-        _launch: launch,
+        launch: Arc::new(launch),
         task_guidance: None,
         task_skill: None,
         capture,
@@ -101,6 +101,168 @@ async fn finish(mut state: State) -> Result<(), TestError> {
         .kill()
         .await?;
     state.retire().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_stages_task_guidance_before_an_ordinary_turn() -> Result<(), TestError> {
+    struct Guidance(TaskGuidance);
+    impl NativeAuthenticationProvider for Guidance {
+        fn acquire(
+            &self,
+            _: chapchoo_domain::LaunchCapture,
+        ) -> crate::NativeAuthenticationFuture<'_, crate::NativeAuthentication> {
+            Box::pin(async { Err(Error::NotAdmitted) })
+        }
+        fn check<'a>(
+            &'a self,
+            _: &'a NativeAuthenticationBinding,
+        ) -> crate::NativeAuthenticationFuture<'a, ()> {
+            Box::pin(async { Err(Error::NotAdmitted) })
+        }
+    }
+    impl crate::NativeToolsProvider for Guidance {
+        fn task_guidance(&self) -> Option<&TaskGuidance> {
+            Some(&self.0)
+        }
+        fn provide<'a>(
+            &'a self,
+            _: &'a NativeAuthenticationBinding,
+        ) -> crate::NativeToolsFuture<'a, crate::NativeToolProvision> {
+            Box::pin(async { Err(crate::NativeToolsError::new("Unexpected setup".into())) })
+        }
+    }
+
+    let (_saved, mut state, observations) = live_state_with_scope(false).await?;
+    let live = state.live.as_mut().ok_or("Missing test owner")?;
+    let capture = live.capture.clone();
+    let native_session = capture.native_session()?.ok_or("Missing native session")?;
+    let context = NativeContext::Resume {
+        session: native_session.clone(),
+        replay: CaptureReplay::AlreadyCaptured,
+    };
+    let (local, remote) = duplex(8192);
+    let (read, write) = tokio::io::split(local);
+    let (connection, driver) = app_server::Connection::connect(
+        read,
+        write,
+        live.done.clone(),
+        capture.clone(),
+        observations.clone(),
+    );
+    let driver = tokio::spawn(driver);
+    let fixture = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(remote);
+        let mut lines = BufReader::new(read).lines();
+        let mut skill = None;
+        let mut withheld_discovery = false;
+        while let Some(line) = lines.next_line().await? {
+            let frame: Value = serde_json::from_str(&line)?;
+            let method = frame["method"].as_str().ok_or("Missing fixture method")?;
+            let result = match method {
+                "initialized" => continue,
+                "thread/resume" => json!({"thread":{"id":"refresh-native"}}),
+                "initialize" | "thread/unsubscribe" => json!({}),
+                "model/list"
+                | "mcpServerStatus/list"
+                | "permissionProfile/list"
+                | "experimentalFeature/list" => json!({"data":[],"nextCursor":null}),
+                "configRequirements/read" => json!({"requirements":null}),
+                "skills/extraRoots/set" => {
+                    let root = frame["params"]["extraRoots"][0]
+                        .as_str()
+                        .ok_or("Missing skill root")?;
+                    skill = Some(
+                        std::path::Path::new(root)
+                            .join(task_guidance::NAME)
+                            .join("SKILL.md"),
+                    );
+                    json!({})
+                }
+                "skills/list" if !withheld_discovery => {
+                    withheld_discovery = true;
+                    continue;
+                }
+                "skills/list" => json!({"data":[{
+                    "cwd":frame["params"]["cwds"][0],
+                    "skills":[{"name":task_guidance::NAME,"path":skill.as_ref().ok_or("Missing staged skill")?,"enabled":true}]
+                }]}),
+                _ => {
+                    return Err::<(), TestError>(
+                        format!("Unexpected fixture method: {method}").into(),
+                    );
+                }
+            };
+            let response = json!({"id":frame["id"],"result":result});
+            write.write_all(format!("{response}\n").as_bytes()).await?;
+        }
+        Ok(())
+    });
+    live.session = Some(Session::AppServer(
+        connection
+            .open(&state.storage.workspace(), &context, &[], None, false)
+            .await
+            .map_err(|error| format!("Open fixture session: {error}"))?,
+    ));
+    let content = "---\nname: chapchoo-agent-tasks\n---\nFixture task guidance.".to_owned();
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(content.as_bytes()).into();
+    let provider = Arc::new(Guidance(TaskGuidance::new(1, content, hash)?));
+    for (budget, staged) in [(2, false), (10, false), (10, true)] {
+        state
+            .start(
+                HarnessSupply::Managed,
+                context.clone(),
+                capture.clone(),
+                provider.clone(),
+                provider.clone(),
+                StartConfiguration {
+                    expires_at: tokio::time::Instant::now() + Duration::from_secs(budget),
+                    scope: &crate::NativeToolScope {
+                        agent_id: "agent".into(),
+                        conversation_id: "conversation".into(),
+                    },
+                    instructions: &Default::default(),
+                    tool_catalog: &[],
+                    github_profile: &Default::default(),
+                    empty_scope: false,
+                },
+            )
+            .await
+            .map_err(|error| format!("Reuse fixture session: {error}"))?;
+        assert_eq!(
+            state
+                .live
+                .as_ref()
+                .ok_or("Missing test owner")?
+                .task_skill
+                .is_some(),
+            staged,
+        );
+    }
+    let target = NativeTextTarget {
+        snapshot: capture.snapshot()?,
+        native_session,
+    };
+    observations.record_app_server_turn(&capture, &json!({
+        "method":"turn/started",
+        "params":{"threadId":"refresh-native","turn":{"id":"ordinary-turn","status":"inProgress"}}
+    }).to_string(), &target)?;
+    assert!(observations.current()?.work.is_some());
+    task_guidance::apply(state.live.as_mut().ok_or("Missing test owner")?)
+        .await
+        .map_err(|error| format!("Keep staged task guidance during the turn: {error}"))?;
+    observations.record_app_server_turn(&capture, &json!({
+        "method":"turn/completed",
+        "params":{"threadId":"refresh-native","turn":{"id":"ordinary-turn","status":"completed"}}
+    }).to_string(), &target)?;
+    finish(state)
+        .await
+        .map_err(|error| format!("Retire fixture: {error}"))?;
+    driver
+        .await?
+        .map_err(|error| format!("Stop fixture driver: {error}"))?;
+    fixture.await??;
     Ok(())
 }
 
@@ -457,9 +619,15 @@ async fn deferred_setup_resolves_optional_tools_only_at_the_idle_cut() -> Result
         json!({"sessionUpdate":"state_update","state":"running"}),
     )?;
     assert!(state.requires_idle_application(&operation, settings.as_ref()));
+    let expires_at = tokio::time::Instant::now() + Duration::from_secs(300);
     assert!(matches!(
         state
-            .setup(operation.clone(), auth.clone(), settings.clone())
+            .setup(
+                operation.clone(),
+                auth.clone(),
+                settings.clone(),
+                expires_at
+            )
             .await,
         Err(Error::DeliveryUncertain)
     ));
@@ -472,7 +640,9 @@ async fn deferred_setup_resolves_optional_tools_only_at_the_idle_cut() -> Result
         json!({"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}),
     )?;
     assert!(matches!(
-        state.setup(operation, auth, settings.clone()).await,
+        state
+            .setup(operation, auth, settings.clone(), expires_at)
+            .await,
         Err(Error::ToolsProvision(_))
     ));
     assert_eq!(settings.selected.load(Ordering::SeqCst), 2);

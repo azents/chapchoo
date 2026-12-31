@@ -310,6 +310,7 @@ impl State {
         operation: NativeSetupOperation,
         authentication: Arc<dyn NativeAuthenticationProvider>,
         tools: Arc<dyn crate::NativeToolsProvider>,
+        expires_at: tokio::time::Instant,
     ) -> Result<NativeSetupObservation, Error> {
         valid_id(&operation.scope.agent_id)?;
         valid_id(&operation.scope.conversation_id)?;
@@ -323,6 +324,17 @@ impl State {
         if let Some(previous) = self.setups.recover(&operation)? {
             return Ok(previous);
         }
+        if expires_at <= tokio::time::Instant::now() {
+            return self.setups.expire_unstarted(&operation);
+        }
+        if self
+            .expired_setup_cleanup
+            .as_ref()
+            .is_some_and(|cleanup| !cleanup.is_finished())
+        {
+            return self.setups.expire_unstarted(&operation);
+        }
+        self.finish_expired_setup_cleanup().await?;
         if !setup_route_open(tools.as_ref())
             || self.requires_idle_application(&operation, tools.as_ref()) && !self.refresh_safe()
         {
@@ -331,14 +343,16 @@ impl State {
         // Do not resolve optional settings while Setup is deferred behind
         // another turn. Only the configuration owner selects at its cut.
         let tools = if self.live.is_some() && self.optional_setup_allowed() {
-            tools
-                .resolve_external()
-                .await
-                .map_err(Error::ToolsProvision)?
-                .unwrap_or(tools)
+            match tokio::time::timeout_at(expires_at, tools.resolve_external()).await {
+                Ok(resolved) => resolved.map_err(Error::ToolsProvision)?.unwrap_or(tools),
+                Err(_) => return self.setups.expire_unstarted(&operation),
+            }
         } else {
             tools
         };
+        if expires_at <= tokio::time::Instant::now() {
+            return self.setups.expire_unstarted(&operation);
+        }
         let started = match tools.setup_route() {
             Some(route) => {
                 route.publish(|| self.setups.begin(&operation, tools.setup_connection_id()))
@@ -348,8 +362,11 @@ impl State {
         if let Some(previous) = started? {
             return Ok(previous);
         }
-        let outcome = match self.setup_once(&operation, authentication, tools).await {
-            Ok(target) => {
+        let outcome = match self
+            .setup_once(&operation, authentication, tools, expires_at)
+            .await
+        {
+            Ok(target) if tokio::time::Instant::now() < expires_at => {
                 let entry = self
                     .setups
                     .entries
@@ -366,6 +383,12 @@ impl State {
                                 == Some(applied.connection_id.as_str())
                     });
                 NativeSetupObservation::Ready(target)
+            }
+            Ok(_) => NativeSetupObservation::Failed(NativeSetupFailure::RetirementUnknown),
+            Err(Error::ProtocolRejected { .. } | Error::Protocol | Error::ToolsVerification(_))
+                if expires_at <= tokio::time::Instant::now() =>
+            {
+                NativeSetupObservation::Failed(NativeSetupFailure::RetirementUnknown)
             }
             Err(error) => NativeSetupObservation::Failed(match error {
                 Error::NotAdmitted
@@ -390,9 +413,9 @@ impl State {
                 Error::RetirementUnknown | Error::StartAndRetirement { .. } => {
                     NativeSetupFailure::RetirementUnknown
                 }
-                _ => {
-                    return Err(Error::DeliveryUncertain);
-                }
+                // At this point the actor has finished this setup attempt.
+                // Retain unresolved physical evidence as a terminal failure.
+                _ => NativeSetupFailure::RetirementUnknown,
             }),
         };
         self.setups
@@ -404,6 +427,7 @@ impl State {
         operation: &NativeSetupOperation,
         authentication: Arc<dyn NativeAuthenticationProvider>,
         tools: Arc<dyn crate::NativeToolsProvider>,
+        expires_at: tokio::time::Instant,
     ) -> Result<NativeTextTarget, Error> {
         if tools
             .external_preparation()
@@ -421,9 +445,14 @@ impl State {
                 return Err(Error::OperationConflict);
             }
             let _ = retained_context(&operation.intent, &live.capture)?;
+            if expires_at <= tokio::time::Instant::now() {
+                return Err(Error::NotAdmitted);
+            }
             self.retire().await?;
         }
-        let retained = self.captured_source().await?;
+        let retained = tokio::time::timeout_at(expires_at, self.captured_source())
+            .await
+            .map_err(|_| Error::NotAdmitted)??;
         let source = match retained {
             Some(source) => source,
             None => {
@@ -437,10 +466,17 @@ impl State {
                     return Err(Error::CaptureUnavailable);
                 }
                 let storage = self.storage.clone();
-                let source =
-                    tokio::task::spawn_blocking(move || crate::CaptureLog::create(&storage))
-                        .await
-                        .map_err(|_| Error::Process)??;
+                let mut creation =
+                    tokio::task::spawn_blocking(move || crate::CaptureLog::create(&storage));
+                let source = match tokio::time::timeout_at(expires_at, &mut creation).await {
+                    Ok(result) => result.map_err(|_| Error::Process)??,
+                    Err(_) => {
+                        self.retain_expired_setup_cleanup(async move {
+                            creation.await.map_err(|_| Error::Process)?.map(|_| ())
+                        });
+                        return Err(Error::NotAdmitted);
+                    }
+                };
                 self.retained_capture = Some(source.clone());
                 source
             }
@@ -454,9 +490,20 @@ impl State {
             self.project_write = Some(tokio::task::spawn_blocking(move || {
                 storage.publish_project_instructions(&document)
             }));
-            let published = self.project_write.as_mut().ok_or(Error::Storage)?.await;
-            self.project_write = None;
-            published.map_err(|_| Error::Storage)??;
+            let publication = self.project_write.as_mut().ok_or(Error::Storage)?;
+            match tokio::time::timeout_at(expires_at, publication).await {
+                Ok(result) => {
+                    self.project_write = None;
+                    result.map_err(|_| Error::Storage)??;
+                }
+                Err(_) => {
+                    let publication = self.project_write.take().ok_or(Error::Storage)?;
+                    self.retain_expired_setup_cleanup(async move {
+                        publication.await.map_err(|_| Error::Storage)?
+                    });
+                    return Err(Error::NotAdmitted);
+                }
+            }
         }
         let native_session = self
             .start(
@@ -466,6 +513,7 @@ impl State {
                 authentication,
                 tools,
                 StartConfiguration {
+                    expires_at,
                     scope: &operation.scope,
                     instructions: &operation.instructions,
                     tool_catalog: &operation.tool_catalog,
@@ -582,11 +630,18 @@ impl NativeHandle {
         operation: NativeSetupOperation,
         authentication: Arc<dyn NativeAuthenticationProvider>,
         tools: Arc<dyn crate::NativeToolsProvider>,
+        expires_at: tokio::time::Instant,
     ) -> Result<tokio::sync::oneshot::Receiver<Result<NativeSetupObservation, Error>>, Error> {
         valid_id(&operation.operation_id)?;
         let (result, rx) = oneshot::channel();
         self.sender
-            .try_send(Command::Setup(operation, authentication, tools, result))
+            .try_send(Command::Setup(
+                operation,
+                expires_at,
+                authentication,
+                tools,
+                result,
+            ))
             .map_err(|_| Error::NotAdmitted)?;
         Ok(rx)
     }
@@ -795,6 +850,7 @@ mod tests {
             operation.clone(),
             authentication.clone(),
             crate::server_tools::unused_tools(),
+            tokio::time::Instant::now() + Duration::from_secs(300),
         )?;
         drop(rx);
         assert!(matches!(
@@ -807,7 +863,8 @@ mod tests {
                 .admit_setup_with_authentication(
                     operation,
                     authentication,
-                    crate::server_tools::unused_tools()
+                    crate::server_tools::unused_tools(),
+                    tokio::time::Instant::now() + Duration::from_secs(300),
                 )?
                 .await??,
             NativeSetupObservation::Failed(NativeSetupFailure::SourceUnavailable)
@@ -854,6 +911,7 @@ mod tests {
                 },
                 authentication,
                 crate::server_tools::unused_tools(),
+                tokio::time::Instant::now() + Duration::from_secs(300),
             )?
             .await??;
         assert!(matches!(

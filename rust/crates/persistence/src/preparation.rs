@@ -12,7 +12,7 @@ use std::{error::Error, path::Path};
 
 pub const SQLITE_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 pub const POSTGRES_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
-pub(crate) const VERSIONS: [&str; 69] = [
+pub(crate) const VERSIONS: [&str; 70] = [
     "00000000000001",
     "00000000000002",
     "00000000000003",
@@ -82,6 +82,7 @@ pub(crate) const VERSIONS: [&str; 69] = [
     "00000000000067",
     "00000000000068",
     "00000000000069",
+    "00000000000070",
 ];
 const PG_LOCK: i64 = 1_960_261_029;
 #[cfg(test)]

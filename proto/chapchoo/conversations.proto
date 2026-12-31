@@ -425,6 +425,8 @@ message OwnerInputStatus {
 message InputPreparation {
   HarnessSupply requested_supply = 1;
   oneof observation { google.protobuf.Empty possible_forwarding = 2; NativeTarget session_ready = 3; SetupFailure failed = 4; }
+  optional string startup_generation = 5;
+  optional int64 startup_expires_at = 6;
 }
 message AnswerStrings { repeated string values = 1; }
 message AnswerValue {
@@ -841,6 +843,7 @@ message SetupCommand {
   string agent_id = 1; string conversation_id = 2; string operation_id = 3;
   HarnessSupply supply = 4;
   oneof context { InitialNativeContext initial = 5; NativeTarget existing = 6; }
+  optional int64 expires_at = 7;
 }
 message SetupCheck { CaptureSource source = 1; SetupCommand command = 2; }
 enum SetupFailure {
@@ -870,6 +873,12 @@ message SetupReport {
 message InputCommand {
   string agent_id = 1; string conversation_id = 2; string operation_id = 3;
   NativeTarget target = 4;
+  InputPublicationGrant publication = 5;
+}
+message InputPublicationGrant {
+  string id = 1;
+  // Absolute deadline in Unix milliseconds from the accepted request.
+  int64 expires_at = 2;
 }
 message InputChunkRequest {
   CaptureSource source = 1; InputCommand command = 2; uint32 offset = 3;

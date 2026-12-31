@@ -223,6 +223,15 @@ struct InputTarget {
     target_snapshot: Option<String>,
 }
 #[derive(diesel::QueryableByName)]
+struct SetupInput {
+    #[diesel(sql_type = Nullable<Text>)]
+    target_snapshot: Option<String>,
+    #[diesel(sql_type = BigInt)]
+    accepted_at: i64,
+    #[diesel(sql_type = Text)]
+    queue_state: String,
+}
+#[derive(diesel::QueryableByName)]
 struct PriorStartup {
     #[diesel(sql_type=BigInt)]
     n: i64,
@@ -302,21 +311,24 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             let input = diesel::sql_query(dialect.query(
-                "SELECT target_snapshot FROM conversation_inputs WHERE conversation_id=? AND id=?",
+                "SELECT target_snapshot,accepted_at,queue_state FROM conversation_inputs WHERE conversation_id=? AND id=?",
             ))
             .bind::<IdentitySql, _>(id)
             .bind::<IdentitySql, _>(operation)
-            .get_result::<InputTarget>(connection)
+            .get_result::<SetupInput>(connection)
             .await
             .optional()?;
-            let startup = diesel::sql_query(dialect.query(
-                "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?",
-            ))
-            .bind::<IdentitySql, _>(id)
-            .bind::<IdentitySql, _>(operation)
-            .get_result::<PreparationRow>(connection)
-            .await
-            .optional()?;
+            let startup_query = "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?";
+            let startup_query = match dialect {
+                Dialect::Postgres => format!("{startup_query} FOR UPDATE"),
+                Dialect::Sqlite => startup_query.to_owned(),
+            };
+            let startup = diesel::sql_query(dialect.query(&startup_query))
+                .bind::<IdentitySql, _>(id)
+                .bind::<IdentitySql, _>(operation)
+                .get_result::<PreparationRow>(connection)
+                .await
+                .optional()?;
             let previous = match (input.is_some(), startup) {
                 (true, Some(_)) => return Err(StoreError::Integrity),
                 (true, None) => {
@@ -325,7 +337,17 @@ impl Store {
                 (false, Some(startup)) => startup,
                 (false, None) => return Err(StoreError::NotFound),
             };
-            if input.is_none() {
+            if let Some(input) = &input {
+                let now = crate::directory::database_now!(connection, dialect);
+                if input.queue_state != "PENDING"
+                    || input
+                        .accepted_at
+                        .saturating_add(super::input_queue::INPUT_LIFETIME_MS)
+                        <= now
+                {
+                    return Err(StoreError::InvalidTransition);
+                }
+            } else {
                 if !super::authority::input_ready!(
                     connection,
                     dialect,
@@ -335,11 +357,14 @@ impl Store {
                     return Err(StoreError::InvalidTransition);
                 }
                 let intent = diesel::sql_query(dialect.query(
-                    "SELECT intended_snapshot,intended_native_session FROM conversation_startups WHERE operation_id=?",
+                    "SELECT intended_snapshot,intended_native_session,expires_at FROM conversation_startups WHERE operation_id=?",
                 ))
                 .bind::<IdentitySql, _>(operation)
                 .get_result::<super::startup::StartupIntent>(connection)
                 .await?;
+                if intent.expires_at <= crate::directory::database_now!(connection, dialect) {
+                    return Err(StoreError::InvalidTransition);
+                }
                 match (
                     intent.intended_snapshot.as_deref(),
                     intent.intended_native_session.as_deref(),
@@ -389,6 +414,20 @@ impl Store {
                         && row.native_session_id.as_deref()
                             == Some(target.native_session.as_str()) => {}
                 _ => return Err(StoreError::InvalidTransition),
+            }
+            if input.is_none() {
+                let now = crate::directory::database_now!(connection, dialect);
+                let admitted = diesel::sql_query(dialect.query(
+                    "UPDATE conversation_startups SET native_admitted=TRUE
+                     WHERE operation_id=? AND preparation_state='POSSIBLE' AND expires_at>?",
+                ))
+                .bind::<IdentitySql, _>(operation)
+                .bind::<BigInt, _>(now)
+                .execute(connection)
+                .await?;
+                if admitted != 1 {
+                    return Err(StoreError::InvalidTransition);
+                }
             }
             Ok(())
         })
@@ -495,7 +534,7 @@ impl Store {
                 .await?
                 .facts()?;
                 let intent = diesel::sql_query(dialect.query(
-                    "SELECT intended_snapshot,intended_native_session FROM conversation_startups WHERE operation_id=?",
+                    "SELECT intended_snapshot,intended_native_session,expires_at FROM conversation_startups WHERE operation_id=?",
                 ))
                 .bind::<IdentitySql, _>(head.operation_id)
                 .get_result::<super::startup::StartupIntent>(connection)
@@ -813,9 +852,12 @@ impl Store {
             .await
             .optional()?
             .is_some();
-            let startup_exists = diesel::sql_query(dialect.query(
-                "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?",
-            ))
+            let startup_query = "SELECT execution_id,supply_kind,executable_path,selection_request_id,preparation_state,ready_snapshot,ready_native_session,failure_kind,launch_failure,fresh_native_allowed,require_retained_source FROM conversation_startups WHERE conversation_id=? AND operation_id=?";
+            let startup_query = match dialect {
+                Dialect::Postgres => format!("{startup_query} FOR UPDATE"),
+                Dialect::Sqlite => startup_query.to_owned(),
+            };
+            let startup_exists = diesel::sql_query(dialect.query(&startup_query))
             .bind::<IdentitySql, _>(id)
             .bind::<IdentitySql, _>(operation)
             .get_result::<PreparationRow>(connection)
@@ -941,7 +983,7 @@ impl Store {
             }
             if !input_exists && let ConversationPreparationOutcome::SessionReady(target) = outcome {
                 let intent = diesel::sql_query(dialect.query(
-                    "SELECT intended_snapshot,intended_native_session FROM conversation_startups WHERE operation_id=?",
+                    "SELECT intended_snapshot,intended_native_session,expires_at FROM conversation_startups WHERE operation_id=?",
                 ))
                 .bind::<IdentitySql, _>(operation)
                 .get_result::<super::startup::StartupIntent>(connection)
@@ -969,10 +1011,17 @@ impl Store {
             {
                 return Err(StoreError::Conflict);
             }
+            let failed_before_launch = matches!(
+                outcome,
+                ConversationPreparationOutcome::Failed(failure) if failure.safe_before_launch_rejection()
+            );
             match previous.state()? {
                 ConversationPreparationState::Known(previous) if &previous == outcome => {
                     return Ok(true);
                 }
+                ConversationPreparationState::Known(ConversationPreparationOutcome::Failed(
+                    ConversationPreparationFailure::RetirementUnknown,
+                )) if !input_exists && failed_before_launch => {}
                 ConversationPreparationState::Known(_) => return Err(StoreError::Conflict),
                 ConversationPreparationState::PossibleForwarding => {}
             }
@@ -1001,12 +1050,29 @@ impl Store {
                 } else {
                     None
                 };
-                diesel::sql_query(dialect.query("UPDATE conversation_startups SET preparation_state=?,ready_snapshot=?,ready_native_session=?,failure_kind=?,launch_failure=?,ready_connection_id=?,external_ready_connection_id=?,external_selection_reused=? WHERE operation_id=?"))
+                let now = crate::directory::database_now!(connection, dialect);
+                let unsettled_retirement = failure == Some("RETIREMENT_UNKNOWN");
+                let changed = diesel::sql_query(dialect.query(
+                    "UPDATE conversation_startups SET preparation_state=?,ready_snapshot=?,ready_native_session=?,failure_kind=?,launch_failure=?,ready_connection_id=?,external_ready_connection_id=?,external_selection_reused=?
+                     WHERE operation_id=? AND (
+                       (preparation_state='POSSIBLE' AND (expires_at>? OR ? OR (native_admitted AND ?)))
+                       OR (preparation_state='FAILED' AND failure_kind='RETIREMENT_UNKNOWN' AND expires_at<=? AND ?)
+                     )"
+                ))
                     .bind::<Text,_>(state).bind::<Nullable<Text>,_>(snapshot).bind::<Nullable<Text>,_>(native).bind::<Nullable<Text>,_>(failure)
                     .bind::<Nullable<Text>,_>(launch_failure)
                     .bind::<Nullable<IdentitySql>,_>(ready_connection).bind::<Nullable<IdentitySql>,_>(external_connection)
                     .bind::<Bool,_>(retain_external_selection)
-                    .bind::<IdentitySql,_>(operation).execute(connection).await?;
+                    .bind::<IdentitySql,_>(operation)
+                    .bind::<BigInt,_>(now)
+                    .bind::<Bool,_>(failed_before_launch)
+                    .bind::<Bool,_>(unsettled_retirement)
+                    .bind::<BigInt,_>(now)
+                    .bind::<Bool,_>(failed_before_launch)
+                    .execute(connection).await?;
+                if changed != 1 {
+                    return Err(StoreError::InvalidTransition);
+                }
             }
             if let Some(failure) = launch_failure {
                 // The current launch result survives removal of its initiating message.

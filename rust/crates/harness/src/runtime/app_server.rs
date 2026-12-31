@@ -152,6 +152,15 @@ struct TurnOptions<'a> {
     tier: Option<&'a str>,
     permissions: Option<permissions::Preset>,
     task: Option<super::task_guidance::TaskInput<'a>>,
+    publication: Option<Publication<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Publication<'a> {
+    capture: &'a crate::CaptureLog,
+    target: &'a crate::NativeTextTarget,
+    grant: &'a crate::InputPublication,
+    deadline: tokio::time::Instant,
 }
 
 const MAX_NATIVE_KEY_BYTES: usize = 256;
@@ -411,10 +420,23 @@ impl<'a> Thread<'a> {
         let task = options
             .task
             .map(|task| (insertions.clone(), task.operation.to_owned()));
-        let (reply, receipt) =
-            insertions.publish_marked(None, options.task.map(|task| task.operation), |marker| {
-                self.enqueue_start(marker, input, options)
-            })?;
+        let publication = options.publication;
+        let enqueue = |marker: &str| self.enqueue_start(marker, input, options);
+        let (reply, receipt) = match publication {
+            Some(publication) => insertions.publish_verified(
+                publication.capture,
+                publication.target,
+                publication.grant,
+                None,
+                publication.deadline,
+                enqueue,
+            )?,
+            None => insertions.publish_marked(
+                None,
+                task.as_ref().map(|(_, marker)| marker.as_str()),
+                enqueue,
+            )?,
+        };
         Ok(attributed_insertion(reply, receipt, "/turn/id", task))
     }
 
@@ -423,10 +445,12 @@ impl<'a> Thread<'a> {
         insertions: &events::Insertions,
         expected_turn: &str,
         input: &ConversationText,
+        publication: Option<Publication<'_>>,
     ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
-        self.steer_with_task(insertions, expected_turn, input, None)
+        self.steer_with_options(insertions, expected_turn, input, None, publication)
     }
 
+    #[cfg(test)]
     fn steer_with_task(
         &self,
         insertions: &events::Insertions,
@@ -434,24 +458,46 @@ impl<'a> Thread<'a> {
         input: &ConversationText,
         task: Option<super::task_guidance::TaskInput<'_>>,
     ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
+        self.steer_with_options(insertions, expected_turn, input, task, None)
+    }
+
+    fn steer_with_options(
+        &self,
+        insertions: &events::Insertions,
+        expected_turn: &str,
+        input: &ConversationText,
+        task: Option<super::task_guidance::TaskInput<'_>>,
+        publication: Option<Publication<'_>>,
+    ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
         if !valid_key(expected_turn) {
             return Err(Error::NotAdmitted);
         }
-        let (reply, receipt) = insertions.publish_marked(
-            Some(expected_turn),
-            task.map(|task| task.operation),
-            |marker| {
-                self.link.enqueue(
-                    TURN_STEER,
-                    Steer {
-                        thread_id: self.id.as_str(),
-                        expected_turn_id: expected_turn,
-                        client_user_message_id: marker,
-                        input: input_parts(input.as_str(), task.map(|task| task.skill)),
-                    },
-                )
-            },
-        )?;
+        let enqueue = |marker: &str| {
+            self.link.enqueue(
+                TURN_STEER,
+                Steer {
+                    thread_id: self.id.as_str(),
+                    expected_turn_id: expected_turn,
+                    client_user_message_id: marker,
+                    input: input_parts(input.as_str(), task.map(|task| task.skill)),
+                },
+            )
+        };
+        let (reply, receipt) = match publication {
+            Some(publication) => insertions.publish_verified(
+                publication.capture,
+                publication.target,
+                publication.grant,
+                Some(expected_turn),
+                publication.deadline,
+                enqueue,
+            )?,
+            None => insertions.publish_marked(
+                Some(expected_turn),
+                task.map(|task| task.operation),
+                enqueue,
+            )?,
+        };
         let task = task.map(|task| (insertions.clone(), task.operation.to_owned()));
         Ok(attributed_insertion(reply, receipt, "/turnId", task))
     }
