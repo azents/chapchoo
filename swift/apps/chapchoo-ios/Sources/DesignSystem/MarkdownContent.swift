@@ -8,7 +8,7 @@ struct MarkdownContent: View {
     let document = MarkdownDocument(source, preserveLineBreaks: preserveLineBreaks)
     MarkdownBlocks(blocks: document.blocks)
       .textSelection(.enabled)
-      .tint(ChapchooTheme.accentText)
+      .tint(ChapchooTheme.linkText)
   }
 }
 

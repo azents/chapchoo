@@ -90,9 +90,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/MarkdownTests.swift": {
-    "tests": 4,
-    "lines": 83,
-    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+    "tests": 5,
+    "lines": 112,
+    "reason": "Verify SwiftUI attributed link styles and render both appearances using the iOS asset catalog and ImageRenderer."
   },
   "swift/apps/chapchoo-ios/Tests/NotificationProtectionTests.swift": {
     "tests": 4,
