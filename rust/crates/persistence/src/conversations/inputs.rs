@@ -527,12 +527,50 @@ impl Store {
                 recheck_input_owner!(self, connection, dialect, actor, owner_user);
             }
             let parent_admission = if let Some((conversation, operation, request, target)) = retry_parent {
-                let saved = find_admission!(connection, dialect, owner_user, agent, conversation, request);
-                if operation.is_some()
-                    && saved.as_ref().is_none_or(|saved| {
-                        saved.accepted_at.is_none() || Some(saved.id) != operation
-                    })
-                {
+                let mut saved = find_admission!(connection, dialect, owner_user, agent, conversation, request);
+                if saved.is_none() && let Some((conversation, operation)) = conversation.zip(operation) {
+                    super::input_admissions::map_legacy_input!(
+                        connection, dialect, owner_user, agent, conversation, operation, request, target
+                    );
+                    let bound = super::attachments::input_uploads!(connection, dialect, operation);
+                    let adopted = diesel::sql_query(dialect.query(
+                        "INSERT INTO chat_request_files(
+                             conversation_id,operation_id,attachment_id,owner_user_id,ordinal,size_bytes,sha256
+                         )
+                         SELECT a.conversation_id,a.input_id,a.id,a.uploader_user_id,a.ordinal,p.size_bytes,p.sha256
+                         FROM chat_attachments a JOIN chat_attachment_objects p ON p.attachment_id=a.id
+                         WHERE a.conversation_id=? AND a.input_id=? AND a.uploader_user_id=?
+                           AND p.namespace='PENDING' AND p.completed_at IS NOT NULL",
+                    ))
+                    .bind::<IdentitySql,_>(conversation)
+                    .bind::<IdentitySql,_>(operation)
+                    .bind::<IdentitySql,_>(owner_user)
+                    .execute(connection)
+                    .await?;
+                    if adopted != bound.len() {
+                        return Err(StoreError::AttachmentReselectionRequired);
+                    }
+                    for attachment in bound {
+                        diesel::sql_query(dialect.query(
+                            "INSERT INTO chat_spent_uploads(attachment_id) VALUES(?) ON CONFLICT DO NOTHING",
+                        ))
+                        .bind::<IdentitySql,_>(attachment)
+                        .execute(connection)
+                        .await?;
+                    }
+                    diesel::sql_query(dialect.query(
+                        "UPDATE chat_attachments SET input_id=NULL,ordinal=NULL
+                         WHERE conversation_id=? AND input_id=?",
+                    ))
+                    .bind::<IdentitySql,_>(conversation)
+                    .bind::<IdentitySql,_>(operation)
+                    .execute(connection)
+                    .await?;
+                    saved = find_admission!(connection, dialect, owner_user, agent, Some(conversation), request);
+                }
+                if operation.is_some() && saved.as_ref().is_none_or(|saved| {
+                    saved.accepted_at.is_none() || Some(saved.id) != operation
+                }) {
                     return Err(StoreError::Conflict);
                 }
                 if saved.as_ref().is_some_and(|saved| saved.target_snapshot.as_deref() != target) {

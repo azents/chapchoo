@@ -272,6 +272,112 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   #expect(state.draft == "Next")
 }
 
+@Test func acknowledgedAttemptIsCheckedBeforeItsFirstRetainedPage() throws {
+  var state = ChatReadState()
+  let draft = PreparedInput(
+    requestID: "acknowledged", conversationID: "chat", text: "Pending", uploads: [])
+  state.enqueue(draft)
+  var acceptance = Chapchoo_Conversations_InputAcceptance()
+  acceptance.requestID = draft.requestID
+  acceptance.id = "exact-operation"
+  acceptance.conversationID = "chat"
+  acceptance.target.target = .snapshotID("snapshot")
+  acceptance.expiresAt = 300_000
+  state.accepted(acceptance)
+  #expect(state.outgoing.first?.input == nil)
+  let candidate = try #require(
+    state.outgoing.inputClosureFrontier(conversationID: "chat").first)
+  #expect(candidate.chatAttemptKey.operationID == "exact-operation")
+  #expect(candidate.chatAttemptKey.snapshotID == "snapshot")
+  #expect(state.outgoing.inputClosureFrontier(conversationID: "other").isEmpty)
+}
+
+@Test func identicalOutgoingAttemptsKeepIndependentReceiptsAndRetryIdentity() {
+  var state = ChatReadState()
+  state.conversationID = "chat"
+  for request in ["first", "second"] {
+    state.draft = "Identical"
+    state.enqueue(
+      PreparedInput(requestID: request, conversationID: "chat", text: state.draft, uploads: []))
+  }
+
+  func accepted(_ request: String, _ operation: String, _ lineage: String)
+    -> Chapchoo_Conversations_InputAcceptance
+  {
+    var value = Chapchoo_Conversations_InputAcceptance()
+    value.requestID = request
+    value.conversationID = "chat"
+    value.id = operation
+    value.lineageID = lineage
+    value.expiresAt = 300_000
+    return value
+  }
+
+  state.accepted(accepted("first", "old-operation", "first-lineage"))
+  state.accepted(accepted("second", "second-operation", "second-lineage"))
+  let oldFailure = PendingChatInput(
+    text: "Identical", attachments: [],
+    receipt: accepted("first", "old-operation", "first-lineage"), failed: true, delivery: nil)
+  state.reconcile(PendingPage(inputs: [oldFailure]))
+  #expect(state.outgoing.map(\.requestID) == ["first", "second"])
+  #expect(state.outgoing.map(\.failed) == [true, false])
+
+  state.outgoing[0].phase = .accepted(accepted("retry", "retry-operation", "first-lineage"))
+  state.messages = [
+    ChatMessage(
+      id: "receipt-1", order: 1, fromUser: true, body: "Identical", attachments: [],
+      inputRequestID: "first", inputOperationID: "old-operation"),
+    ChatMessage(
+      id: "receipt-2", order: 2, fromUser: true, body: "Identical", attachments: [],
+      inputRequestID: "second", inputOperationID: "second-operation"),
+    ChatMessage(
+      id: "receipt-3", order: 3, fromUser: true, body: "Identical", attachments: [],
+      inputRequestID: "first", inputOperationID: "old-operation"),
+  ]
+  state.reconcileMessages()
+  #expect(state.messages.map(\.id) == ["receipt-1", "receipt-2", "receipt-3"])
+  #expect(state.outgoing.map(\.id) == ["first"])
+  #expect(state.outgoing.map(\.requestID) == ["retry"])
+}
+
+@Test func anUnacknowledgedRetryOwnsItsBubbleAndReopensBeforeItsParent() throws {
+  var state = ChatReadState()
+  state.conversationID = "chat"
+  let parent = PreparedInput(
+    requestID: "old", conversationID: "chat", text: "Preserved", uploads: [],
+    expiresAt: Date(timeIntervalSince1970: 1))
+  let original = StoredChatAttempt(draft: parent, bubbleID: "old", files: [])
+  let child = StoredChatAttempt(
+    draft: PreparedInput(
+      requestID: "retry", conversationID: "chat", text: parent.text, uploads: [],
+      parent: parent.key, expiresAt: Date(timeIntervalSince1970: 31)),
+    bubbleID: original.bubbleID, files: [])
+  state.enqueue(parent, stored: original)
+  state.outgoing[0].phase = .failed
+  let failed = try #require(state.outgoing.first)
+  state.submitRetry(child, replacing: failed.requestID)
+
+  var acceptance = Chapchoo_Conversations_InputAcceptance()
+  acceptance.id = "original-operation"
+  acceptance.requestID = parent.requestID
+  acceptance.conversationID = "chat"
+  acceptance.expiresAt = 1_000
+  state.reconcile(
+    PendingPage(inputs: [
+      PendingChatInput(
+        text: parent.text, attachments: [], receipt: acceptance,
+        failed: true, delivery: nil)
+    ]))
+  #expect(state.outgoing.map(\.id) == [original.bubbleID])
+  #expect(state.outgoing.map(\.requestID) == [child.draft.requestID])
+  #expect(state.outgoing.first?.failed == false)
+  #expect(StoredChatAttempt.latestByBubble([original, child]).map(\.draft.requestID) == ["retry"])
+
+  state.rejectRetry(child, restoring: failed)
+  #expect(state.outgoing.first?.requestID == parent.requestID)
+  #expect(state.outgoing.first?.failed == true)
+}
+
 @Test func failedInputRetainsOriginalTextUntilExplicitRemoval() {
   var state = ChatReadState()
   var receipt = Chapchoo_Conversations_InputAcceptance()
@@ -353,8 +459,8 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   var item = OutgoingMessage(
     id: receipt.requestID, text: "Hello", attachments: [], phase: .submitting)
   #expect(item.recovery == nil)
-  item.phase = .rejected([])
-  #expect(item.recovery == .edit)
+  item.phase = .failed
+  #expect(item.recovery == .choose)
   item.phase = .accepted(receipt)
   #expect(item.recovery == nil)
   var input = PendingChatInput(

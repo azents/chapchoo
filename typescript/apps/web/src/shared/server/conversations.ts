@@ -2,11 +2,13 @@ import "server-only";
 import { attempt } from "@chapchoo/web-core/boundary";
 import {
   answerDelivery,
+  independentInputKey,
+  independentInputTarget,
   readConversationActivity,
   readConversationRegion,
   stopObservation,
   submitConversationAnswer,
-  submitConversationInput,
+  submitIndependentConversationInput,
 } from "@chapchoo/web-core/conversation";
 import { conversationMessageWindow } from "@chapchoo/web-core/conversation-message-types";
 import { readConversationMessages } from "@chapchoo/web-core/conversation-messages";
@@ -54,6 +56,16 @@ const receiptPosition = z
   .object({
     receiptId: id,
     order: conversationReadInteger.pipe(z.bigint().positive()),
+  })
+  .strict();
+
+const inputAttemptKey = z
+  .object({
+    agentId: id,
+    conversationId: id.optional(),
+    snapshotId: z.string().max(512).optional(),
+    requestId: id,
+    operationId: id.optional(),
   })
   .strict();
 
@@ -477,6 +489,8 @@ export const conversationsRouter = router({
           conversationId: id.optional(),
           snapshotId: z.string().max(512).optional(),
           requestId: id,
+          budgetMs: z.number().int().min(1).max(30_000),
+          retryParent: inputAttemptKey.optional(),
           uploadIds: z.array(id).min(1).max(16).optional(),
           text: z
             .string()
@@ -487,10 +501,33 @@ export const conversationsRouter = router({
     .mutation(({ ctx, input }) =>
       attempt(() =>
         ctx.session.authenticated((token) =>
-          submitConversationInput(
+          submitIndependentConversationInput(
             conversationApi(ctx.backend.conversations, token),
-            input,
+            { ...input, expiresAt: Date.now() + input.budgetMs },
+            () => ctx.signal.throwIfAborted(),
           ),
+        ),
+      ),
+    ),
+  readInputAttempt: procedure.input(inputAttemptKey).query(({ ctx, input }) =>
+    attempt(() =>
+      ctx.session.authenticated((token) =>
+        conversationApi(ctx.backend.conversations, token).readInputAttempt({
+          key: independentInputKey(input),
+        }),
+      ),
+    ),
+  ),
+  closeInputAttempt: procedure
+    .input(inputAttemptKey)
+    .mutation(({ ctx, input }) =>
+      attempt(() =>
+        ctx.session.authenticated((token) =>
+          conversationApi(ctx.backend.conversations, token).closeInputAttempt({
+            key: independentInputKey(input),
+            target: independentInputTarget(input.snapshotId),
+            operationId: input.operationId,
+          }),
         ),
       ),
     ),

@@ -58,6 +58,11 @@ pub(super) async fn submit(
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
+    if service.independent_inputs_required {
+        return Err(Status::failed_precondition(
+            "This Chat client must be updated",
+        ));
+    }
     submit_piece(
         service,
         actor,
@@ -74,6 +79,11 @@ pub(super) async fn submit_attached(
 ) -> Result<Response<wire::OwnerInputProgress>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
+    if service.independent_inputs_required {
+        return Err(Status::failed_precondition(
+            "This Chat client must be updated",
+        ));
+    }
     let value = request.into_inner();
     let piece = value
         .piece
@@ -283,6 +293,17 @@ fn attempt_key(value: &wire::OwnerInputAttemptKey) -> IndependentInputKey<'_> {
     }
 }
 
+fn attempt_failure(cause: ConversationAttemptFailure) -> wire::InputAttemptFailure {
+    use wire::InputAttemptFailure as F;
+    match cause {
+        ConversationAttemptFailure::MissingDeliveryEvidence => F::MissingDeliveryEvidence,
+        ConversationAttemptFailure::AuthorizationLost => F::AuthorizationLost,
+        ConversationAttemptFailure::PreparationFailed => F::PreparationFailed,
+        ConversationAttemptFailure::TransportUnavailable => F::TransportUnavailable,
+        ConversationAttemptFailure::AttachmentUnavailable => F::AttachmentUnavailable,
+    }
+}
+
 fn attempt(value: Option<ConversationAdmissionStatus>) -> wire::OwnerInputAttempt {
     use wire::{InputAttemptDisposition as D, InputAttemptFailure as F};
     let Some(value) = value else {
@@ -292,16 +313,7 @@ fn attempt(value: Option<ConversationAdmissionStatus>) -> wire::OwnerInputAttemp
         ConversationAttemptDisposition::Sending => (D::Sending, F::Unspecified),
         ConversationAttemptDisposition::Closed => (D::Closed, F::Unspecified),
         ConversationAttemptDisposition::Delivered => (D::Delivered, F::Unspecified),
-        ConversationAttemptDisposition::Failed(cause) => (
-            D::Failed,
-            match cause {
-                ConversationAttemptFailure::MissingDeliveryEvidence => F::MissingDeliveryEvidence,
-                ConversationAttemptFailure::AuthorizationLost => F::AuthorizationLost,
-                ConversationAttemptFailure::PreparationFailed => F::PreparationFailed,
-                ConversationAttemptFailure::TransportUnavailable => F::TransportUnavailable,
-                ConversationAttemptFailure::AttachmentUnavailable => F::AttachmentUnavailable,
-            },
-        ),
+        ConversationAttemptDisposition::Failed(cause) => (D::Failed, attempt_failure(cause)),
     };
     wire::OwnerInputAttempt {
         acceptance: value.acceptance.map(|reference| {
@@ -550,8 +562,8 @@ pub(super) async fn list(
                 request_id: value.reference.request_id,
                 target: value.reference.target,
                 accepted_at: value.reference.accepted_at,
-                expires_at: None,
-                lineage_id: None,
+                expires_at: value.expires_at,
+                lineage_id: value.lineage_id,
             })
         });
     Ok(Response::new(wire::RetainedInputs {
@@ -579,10 +591,14 @@ pub(super) async fn list(
                     request_id: value.reference.request_id,
                     target: value.reference.target,
                     accepted_at: value.reference.accepted_at,
-                    expires_at: None,
-                    lineage_id: None,
+                    expires_at: value.expires_at,
+                    lineage_id: value.lineage_id,
                 })),
                 total_bytes: value.bytes,
+                failure: value
+                    .failure
+                    .map_or(wire::InputAttemptFailure::Unspecified, attempt_failure)
+                    as i32,
                 attachments: value
                     .attachments
                     .into_iter()
@@ -602,6 +618,11 @@ pub(super) async fn delete(
 ) -> Result<Response<()>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
+    if service.independent_inputs_required {
+        return Err(Status::failed_precondition(
+            "This Chat client must be updated",
+        ));
+    }
     let value = request.into_inner();
     let scope = value
         .scope
@@ -647,6 +668,11 @@ pub(super) async fn retry(
 ) -> Result<Response<wire::InputAcceptance>, Status> {
     service.admit()?;
     let actor = service.caller(&request)?;
+    if service.independent_inputs_required {
+        return Err(Status::failed_precondition(
+            "This Chat client must be updated",
+        ));
+    }
     let value = request.into_inner();
     let scope = value
         .scope

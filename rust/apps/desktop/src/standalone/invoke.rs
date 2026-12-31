@@ -9,7 +9,10 @@ use super::{
         files::{
             self, FilePreviewScope, OriginalScope, OriginalStatus, UploadDraft, UploadSession,
         },
-        inputs::{self, InputAnchor, InputPage, InputReceipt, InputScope, InputState, SendResult},
+        inputs::{
+            self, AttemptKey, AttemptStatus, InputAnchor, InputPage, InputReceipt, InputScope,
+            InputState, SendResult,
+        },
         records::{
             self, Field, FieldScope, LiveRequest, ReadField, Record, RecordAnchor, RetainedAnswer,
             SourceScope,
@@ -87,6 +90,8 @@ native_commands! {
     chat_retry_input(draft: RetryDraft) -> InputReceipt,
     chat_input_acceptance(agent_id: String, conversation_id: Option<String>, request_id: String) -> Option<InputReceipt>,
     chat_input_status(scope: MessageScope, request_id: String) -> Option<InputState>,
+    chat_read_attempt(key: AttemptKey) -> AttemptStatus,
+    chat_close_attempt(key: AttemptKey) -> AttemptStatus,
     chat_resume_input(scope: MessageScope, request_id: String, input_id: String) -> (),
 }
 

@@ -1,4 +1,4 @@
-import type { ConversationRegion } from "./conversation-types.js";
+import type { ConversationRegion, InputReceipt } from "./conversation-types.js";
 /** Newer updates win; a late older-page result only contributes missing or newer records. */
 export function mergeConversationRegion(
   previous: ConversationRegion,
@@ -55,12 +55,13 @@ export function mergeConversationRegion(
     ),
   };
 }
-/** Remove an acknowledged queue item under its exact queried source. */
-export function removeConversationInput(
+/** Apply an acknowledged queue mutation under its exact queried source. */
+export function settleConversationInput(
   region: ConversationRegion,
   id: string,
   conversationId: string,
   snapshotId?: string,
+  accepted?: InputReceipt,
 ): ConversationRegion {
   if (
     region.header.conversationId !== conversationId ||
@@ -68,12 +69,33 @@ export function removeConversationInput(
   )
     return region;
   const removed = region.inputs?.find((item) => item.id === id);
+  if (accepted && accepted.conversationId !== conversationId) return region;
+  const replacement =
+    removed && accepted
+      ? {
+          id: accepted.id,
+          requestId: accepted.requestId,
+          conversationId,
+          snapshotId,
+          acceptedAt: accepted.acceptedAt ?? removed.acceptedAt,
+          lineageId: accepted.lineageId ?? removed.lineageId ?? removed.id,
+          expiresAt: accepted.expiresAt,
+          text: removed.text,
+          attachments: removed.attachments,
+          observation: "accepted" as const,
+        }
+      : undefined;
   return {
     ...region,
-    inputs: region.inputs?.filter((input) => input.id !== id),
+    inputs: region.inputs?.flatMap((input) =>
+      input.id !== id ? [input] : replacement ? [replacement] : [],
+    ),
     latestInput:
       region.latestInput?.requestId === removed?.requestId
-        ? undefined
+        ? replacement && {
+            requestId: replacement.requestId,
+            observation: replacement.observation,
+          }
         : region.latestInput,
   };
 }

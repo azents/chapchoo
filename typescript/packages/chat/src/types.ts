@@ -1,3 +1,4 @@
+import type { ChatAttempt } from "./containers/useChatSubmissions";
 import type { AttachmentAccess } from "./components/ChatFiles";
 import type { ModelSelectionControls } from "./components/ModelSelection";
 import type { FloatingChat } from "./containers/useFloatingChat";
@@ -51,9 +52,15 @@ export interface ChatSubmission {
   requestId: string;
   text: string;
   fileNames: string[];
+  bubbleId: string;
+  failure?: boolean;
+  removing?: boolean;
+  retry: ChatAttempt;
 }
 export interface ConversationControls {
   submissions?: readonly ChatSubmission[];
+  onRetrySubmission?: (attempt: ChatAttempt) => void;
+  onRemoveSubmission?: (attempt: ChatAttempt) => void;
   region: ConversationRegion;
   read: "ready" | "loading" | "error";
   readingOlder: boolean;
@@ -161,8 +168,6 @@ export interface ChatProps {
     add: (files: File[]) => void;
     remove: (index: number) => void;
   };
-  enqueuePending: boolean;
-  onSetAside?: () => void;
   inputError?: string;
   activity: ConversationActivity;
   thinking: boolean;

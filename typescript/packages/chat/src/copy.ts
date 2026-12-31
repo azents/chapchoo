@@ -77,8 +77,6 @@ export interface ChatCopy {
   error: string;
   recordsError: string;
   activityRefreshError: string;
-  deliveryUnconfirmed: string;
-  setAside: string;
   retry: string;
   deliveryFailed: string;
   deliveryWarning: string;
@@ -238,9 +236,6 @@ const en: ChatCopy = {
   recordsError: "Could not load conversation records.",
   activityRefreshError: "Could not refresh work status.",
   retry: "Read again",
-  deliveryUnconfirmed:
-    "Delivery is unconfirmed. You can write a new message while the original stays in Chat.",
-  setAside: "Set aside",
   deliveryFailed: "Delivery failed",
   deliveryWarning:
     "This message may have been delivered. Check the conversation history.",
@@ -409,9 +404,6 @@ const ko: ChatCopy = {
   recordsError: "대화 기록을 불러오지 못했습니다.",
   activityRefreshError: "작업 상태를 갱신하지 못했습니다.",
   retry: "다시 불러오기",
-  deliveryUnconfirmed:
-    "전달 여부를 확인하지 못했습니다. 기존 메시지를 채팅에 남겨 두고 새 메시지를 작성할 수 있습니다.",
-  setAside: "보류하기",
   deliveryFailed: "전송 실패",
   deliveryWarning: "이미 전달됐을 수 있어요. 대화 기록을 확인해 주세요.",
   retryMessage: "다시 보내기",
@@ -582,9 +574,6 @@ const ja: ChatCopy = {
   recordsError: "会話の記録を読み込めませんでした。",
   activityRefreshError: "作業状況を更新できませんでした。",
   retry: "再読み込み",
-  deliveryUnconfirmed:
-    "配信を確認できません。元のメッセージをチャットに残したまま、新しいメッセージを書けます。",
-  setAside: "保留する",
   deliveryFailed: "送信失敗",
   deliveryWarning:
     "すでに届いている可能性があります。会話履歴を確認してください。",
@@ -757,9 +746,6 @@ const fr: ChatCopy = {
   recordsError: "Impossible de charger l’historique de la conversation.",
   activityRefreshError: "Impossible d’actualiser l’état du travail.",
   retry: "Relire",
-  deliveryUnconfirmed:
-    "Envoi non confirmé. Vous pouvez écrire un nouveau message tout en gardant le précédent dans la discussion.",
-  setAside: "Mettre de côté",
   deliveryFailed: "Échec de l’envoi",
   deliveryWarning:
     "Ce message a peut-être été envoyé. Consultez l’historique de la conversation.",

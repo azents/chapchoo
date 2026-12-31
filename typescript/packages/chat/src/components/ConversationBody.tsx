@@ -697,31 +697,14 @@ export function ConversationBody({
       {surface === "transcript"
         ? messages?.region.messages.map((message) => (
             <article
-              key={
-                message.sourceInputRequestId
-                  ? `request:${message.sourceInputRequestId}`
-                  : message.sourceInputId
-                    ? `input:${message.sourceInputId}`
-                    : `message:${message.id}`
-              }
+              key={message.id}
               id={`message-${encodeURIComponent(message.id)}`}
               data-kind={message.role}
               data-message-id={message.id}
               data-voice-caption={message.voiceCaption ? "" : undefined}
               data-presence-order={message.order}
-              data-input-operation={
-                controls.region.inputs?.find(
-                  (input) => input.id === message.sourceInputId,
-                )?.id
-              }
               aria-label={message.role === "user" ? copy.you : agentName}
-              className={`${classes.record} ${
-                controls.region.inputs?.some(
-                  (input) => input.id === message.sourceInputId,
-                )
-                  ? classes.pendingInput
-                  : ""
-              }`}
+              className={classes.record}
               tabIndex={-1}
             >
               {message.id === unreadMarker && unreadLabel ? (
@@ -773,17 +756,6 @@ export function ConversationBody({
                   ) : null}
                 </>
               )}
-              {(controls.region.inputs ?? [])
-                .filter((input) => input.id === message.sourceInputId)
-                .map((input) => (
-                  <InputResult
-                    key={input.id}
-                    input={input}
-                    controls={controls}
-                    copy={copy}
-                    writable={writable}
-                  />
-                ))}
             </article>
           ))
         : null}
@@ -958,17 +930,19 @@ export function ConversationBody({
         .filter(
           (input) =>
             surface !== "history" &&
-            !messages?.region.messages.some(
-              (message) =>
-                message.sourceInputId === input.id ||
-                message.sourceInputRequestId === input.requestId,
+            !messages?.region.messages.some((message) =>
+              input.expiresAt
+                ? message.sourceInputId === input.id &&
+                  message.sourceInputRequestId === input.requestId
+                : message.sourceInputId === input.id ||
+                  message.sourceInputRequestId === input.requestId,
             ),
         )
         .map((input) => (
           <section
             className={`${classes.record} ${classes.pendingInput}`}
             aria-label={copy.you}
-            key={`request:${input.requestId}`}
+            key={`request:${input.lineageId ?? input.id}`}
             data-input-operation={input.id}
             data-input-state={input.observation}
             data-kind="user"
@@ -1001,10 +975,10 @@ export function ConversationBody({
       {surface === "transcript"
         ? controls.submissions?.map((draft) => (
             <section
-              key={`request:${draft.requestId}`}
+              key={`draft:${draft.bubbleId}`}
               className={`${classes.record} ${classes.pendingInput}`}
               aria-label={copy.you}
-              data-input-state="sending"
+              data-input-state={draft.failure ? "failed" : "sending"}
               data-kind="user"
             >
               <UserMessageBody copy={copy}>
@@ -1015,6 +989,20 @@ export function ConversationBody({
                   </Text>
                 ))}
               </UserMessageBody>
+              {draft.failure &&
+              controls.onRetrySubmission &&
+              controls.onRemoveSubmission ? (
+                <MessageRecovery
+                  copy={copy}
+                  excerpt={draft.text}
+                  retryDisabled={
+                    !!controls.inputRetryDisabled || !!draft.removing
+                  }
+                  deleteDisabled={!!draft.removing}
+                  onRetry={() => controls.onRetrySubmission?.(draft.retry)}
+                  onDelete={() => controls.onRemoveSubmission?.(draft.retry)}
+                />
+              ) : null}
             </section>
           ))
         : null}

@@ -8,6 +8,7 @@ export async function uploadDraftAttachment(
   agentId: string,
   file: File,
   conversationId?: string,
+  attemptSignal?: AbortSignal,
 ): Promise<DraftUploadReceipt | "fileBytes" | "upload"> {
   const query = new URLSearchParams({
     agentId,
@@ -23,7 +24,9 @@ export async function uploadDraftAttachment(
       method: "POST",
       credentials: "same-origin",
       body: file,
-      signal: AbortSignal.timeout(120_000),
+      signal: attemptSignal
+        ? AbortSignal.any([attemptSignal, AbortSignal.timeout(120_000)])
+        : AbortSignal.timeout(120_000),
     },
   );
   const value: unknown = await response.json();

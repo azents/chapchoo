@@ -522,6 +522,7 @@ async fn start_backends(
             answers,
             admission.clone(),
         )
+        .require_independent_inputs()
         .with_notifications(notifications.clone())
         .with_voice_signaling(app.clone(), delivery.clone());
         let notification_stop = stop.clone();

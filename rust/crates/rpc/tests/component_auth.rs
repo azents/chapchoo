@@ -599,6 +599,29 @@ fn component_credential_rpc_preserves_owner_bootstrap_and_operational_roles()
             )?),
             admission.clone(),
         );
+        {
+            use chapchoo_protocol::conversations::{
+                self as chat, conversations_server::Conversations,
+            };
+            let live = owner_rpc.clone().require_independent_inputs();
+            let reply = live
+                .retry_input(authenticated(
+                    chat::OwnerRetryInput {
+                        original_request_id: "owner-large-input".into(),
+                        request_id: "obsolete-wire-retry".into(),
+                        ..Default::default()
+                    },
+                    user.token.expose(),
+                )?)
+                .await;
+            assert_eq!(
+                reply
+                    .err()
+                    .ok_or("Live writer admitted a legacy Retry")?
+                    .code(),
+                Code::FailedPrecondition,
+            );
+        }
         let owner_cleanup = owner_rpc.clone();
         let owner_stopped = fixture.shutdown();
         fixture.server(async move {

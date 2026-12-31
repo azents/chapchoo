@@ -500,7 +500,6 @@ function Fixture({
     },
     input,
     selectedFiles,
-    false,
   );
   const c = computerCopy(locale);
   const nativeWritable =
@@ -926,7 +925,7 @@ function Fixture({
               current.filter((_, position) => position !== index),
             ),
         }}
-        enqueuePending={false}
+
         inputError={mode === "inputError" ? copy.connectionError : void 0}
         activity={mode === "readerError" ? "unavailable" : displayedActivity}
         writable={writable}

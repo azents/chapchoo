@@ -89,6 +89,7 @@ pub struct ConversationServices {
     stops: Arc<ConversationStopService>,
     admission: Arc<AtomicBool>,
     uploads: Arc<transfer::Assembler<input::Identity>>,
+    independent_inputs_required: bool,
     answer_uploads: Arc<transfer::Assembler<answers::Identity>>,
     answer_readers: Arc<tokio::sync::Semaphore>,
     attachment_uploads: Option<crate::ChatAttachmentUploadServices>,
@@ -112,11 +113,17 @@ impl ConversationServices {
             answers,
             admission,
             uploads: Arc::default(),
+            independent_inputs_required: false,
             answer_uploads: Arc::default(),
             answer_readers: Arc::new(tokio::sync::Semaphore::new(1)),
             attachment_uploads: None,
             drain: Arc::default(),
         }
+    }
+    /// Activate the versioned admission contract on live client routes.
+    pub fn require_independent_inputs(mut self) -> Self {
+        self.independent_inputs_required = true;
+        self
     }
     /// Construct once per authenticated inner connection. Drop its partial
     /// uploads with that connection. No caller metadata selects a local owner.

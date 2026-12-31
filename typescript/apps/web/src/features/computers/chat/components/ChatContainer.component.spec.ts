@@ -1,4 +1,5 @@
 import * as tasks from "@chapchoo/rpc-client/wire/computers";
+import { InputAttemptDisposition } from "@chapchoo/rpc-client/wire/conversations";
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { installChatChanges, notifyChatChange } from "./chatChangeFixture";
@@ -49,6 +50,7 @@ for (const first of [false, true]) {
   test(`Chat selects files, uploads once in order, and recovers the ${first ? "first" : "existing"} conversation Send`, async ({
     page,
   }) => {
+    await installChatChanges(page);
     if (first) {
       await page.setViewportSize({ width: 390, height: 844 });
     }
@@ -152,17 +154,22 @@ for (const first of [false, true]) {
           await sendResponse.promise;
           await route.abort("failed");
           return;
-        case "conversations.inputAcceptance":
-          expect(await route.request().postDataJSON()).toMatchObject({
+        case "conversations.readInputAttempt":
+          expect(route.request().postDataJSON()).toMatchObject({
             json: {
               requestId,
               agentId: "agent",
               conversationId: "conversation",
             },
           });
-          value = admitted
-            ? { id: "submitted", requestId, conversationId: "conversation" }
-            : null;
+          value = {
+            disposition: admitted ? 1 : 0,
+            failure: 0,
+            results: [],
+            acceptance: admitted
+              ? { id: "submitted", requestId, conversationId: "conversation" }
+              : null,
+          };
           break;
         default:
           throw new Error(
@@ -310,8 +317,11 @@ for (const first of [false, true]) {
       sendResponse.resolve();
     }
     expect(selected).toEqual(["first.bin", "second.bin"]);
-    await expect(send).toBeDisabled();
-    await expect(attach).toBeDisabled();
+    await expect(send).toHaveCount(first ? 1 : 0);
+    if (first) {
+      await expect(send).toBeDisabled();
+    }
+    await expect(attach).toBeEnabled();
     admitted = true;
     await expect(editor).toHaveText("");
     await expect(page.getByText(/Waiting for message acceptance/)).toHaveCount(
@@ -411,9 +421,10 @@ test("a lost first upload receipt keeps the file after the first Chat header arr
   expect(sends).toBe(0);
 });
 
-test("an unusable upload receipt requires explicit reselection without losing text", async ({
+test("sending again refreshes the failed attachment stage from the frozen draft", async ({
   page,
 }) => {
+  await installChatChanges(page);
   let uploads = 0;
   const submitted: unknown[] = [];
   await page.route("**/api/chat-attachments/upload?**", async (route) => {
@@ -443,7 +454,19 @@ test("an unusable upload receipt requires explicit reselection without losing te
         });
       } else {
         await route.fulfill({
-          json: { result: { data: superjson.serialize(void 0) } },
+          json: {
+            result: {
+              data: superjson.serialize({
+                id: "retry-accepted",
+                requestId: (
+                  route.request().postDataJSON() as {
+                    json: { requestId: string };
+                  }
+                ).json.requestId,
+                conversationId: "conversation",
+              }),
+            },
+          },
         });
       }
       return;
@@ -480,14 +503,17 @@ test("an unusable upload receipt requires explicit reselection without losing te
   await editor.fill("Keep my draft");
   await input.setInputFiles(file);
   await send.click();
-  await expect(page.getByRole("alert")).toContainText("select the files again");
-  await expect(editor).toHaveText("Keep my draft");
-  await expect(send).toBeDisabled();
+  const failed = page.getByRole("button", { name: "Delivery failed" });
+  await expect(failed).toBeVisible();
+  await expect(editor).toHaveText("");
+  await expect(send).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Attach files" }),
+  ).toBeEnabled();
   expect(uploads).toBe(1);
   expect(submitted).toMatchObject([{ json: { uploadIds: ["upload-1"] } }]);
-  await page.getByRole("button", { name: "Remove draft.bin" }).click();
-  await input.setInputFiles(file);
-  await send.click();
+  await failed.click();
+  await page.getByRole("menuitem", { name: "Send again" }).click();
   await expect
     .poll(() => submitted)
     .toMatchObject([
@@ -501,9 +527,7 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    if (mode === "lost") {
-      await installChatChanges(page);
-    }
+    await installChatChanges(page);
     let available = mode === "omitted" ? void 0 : mode === "lost";
     const sent: unknown[] = [];
     let uploads = 0;
@@ -550,6 +574,13 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
           break;
         case "conversations.send":
           sent.push(route.request().postDataJSON());
+          value = {
+            id: "accepted",
+            requestId: (
+              route.request().postDataJSON() as { json: { requestId: string } }
+            ).json.requestId,
+            conversationId: "conversation",
+          };
           break;
         default:
           throw new Error(`Unexpected attachment fixture request: ${method}`);
@@ -629,7 +660,7 @@ for (const mode of ["unavailable", "omitted", "lost"] as const) {
     await expect(editor).toHaveText("Keep this draft");
     await send.click();
     await expect(editor).toHaveText("");
-    expect(sent).toHaveLength(1);
+    await expect.poll(() => sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ json: { text: "Keep this draft" } });
     expect(sent[0]).not.toMatchObject({
       json: { uploadIds: expect.anything() },
@@ -887,6 +918,7 @@ for (const state of ["stopped", "starting", "restoring"] as const) {
   test(`ordinary message submission remains available while Computer is ${state}`, async ({
     page,
   }) => {
+    await installChatChanges(page);
     const initial = deferredContainerInput(state);
     const sends: unknown[] = [];
     const unexpected: string[] = [];
@@ -915,7 +947,13 @@ for (const state of ["stopped", "starting", "restoring"] as const) {
           break;
         case "conversations.send":
           sends.push(route.request().postDataJSON());
-          value = void 0;
+          value = {
+            id: "accepted",
+            requestId: (
+              route.request().postDataJSON() as { json: { requestId: string } }
+            ).json.requestId,
+            conversationId: "conversation",
+          };
           break;
         default:
           unexpected.push(method ?? route.request().url());
@@ -940,7 +978,7 @@ for (const state of ["stopped", "starting", "restoring"] as const) {
     await expect(
       page.getByRole("button", { name: "Stop", exact: true }),
     ).toHaveCount(0);
-    expect(sends).toHaveLength(1);
+    await expect.poll(() => sends).toHaveLength(1);
     expect(sends[0]).toMatchObject({ json: { text } });
     expect(unexpected).toEqual([]);
   });
@@ -1041,194 +1079,265 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const outcome of [
-  "first connection",
-  "no delivery",
-  "connection",
-  "rejected",
-  "accepted",
-] as const) {
-  test(`actual Chat container shows the outgoing bubble while enqueue is ${outcome}`, async ({
-    page,
-  }) => {
-    const missing = outcome === "no delivery";
-    const first = missing || outcome === "first connection";
-    const interrupted = first || outcome === "connection";
-    const sends: unknown[] = [];
-    const admitted = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const unexpected: string[] = [];
-    let confirmed = false;
-    await page.route(chatRpc, async (route) => {
-      const method = new URL(route.request().url()).pathname.split("/").at(-1);
-      if (method === "conversations.send") {
-        sends.push(route.request().postDataJSON());
-        admitted.resolve();
-        await release.promise;
-        if (interrupted) {
+test("an unacknowledged send permits an identical second message and fails on its own deadline", async ({
+  page,
+}) => {
+  await installChatChanges(page);
+  await page.clock.install();
+  const text = "Send this identical message 🙂";
+  const firstStarted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const secondStarted = Promise.withResolvers<void>();
+  const sends: { requestId: string; conversationId?: string; text: string }[] =
+    [];
+  const observed: string[] = [];
+  const closures: string[] = [];
+  const unexpected: string[] = [];
+  await page.route(chatRpc, async (route) => {
+    const method = new URL(route.request().url()).pathname.split("/").at(-1);
+    let value: unknown;
+    switch (method) {
+      case "conversations.send": {
+        const draft = superjson.deserialize<(typeof sends)[number]>(
+          route.request().postDataJSON() as ReturnType<
+            typeof superjson.serialize
+          >,
+        );
+        sends.push(draft);
+        if (sends.length === 1) {
+          firstStarted.resolve();
+          await release.promise;
           await route.abort("failed");
-        } else if (outcome === "rejected") {
-          await route.fulfill({
-            status: 403,
-            json: {
-              error: superjson.serialize({
-                code: -32003,
-                message: "Sanitized",
-                data: {
-                  code: "FORBIDDEN",
-                  reason: "DOMAIN_REASON_PERMISSION_DENIED",
-                },
-              }),
+          return;
+        }
+        if (sends.length === 3) {
+          await route.abort("failed");
+          return;
+        }
+        secondStarted.resolve();
+        value = {
+          id: "confirmation-b",
+          requestId: draft.requestId,
+          conversationId: draft.conversationId ?? "conversation",
+        };
+        break;
+      }
+      case "conversations.readInputAttempt": {
+        const input = new URL(route.request().url()).searchParams.get("input");
+        const payload = (route.request().postDataJSON() ??
+          JSON.parse(input ?? "{}")) as ReturnType<typeof superjson.serialize>;
+        const key = superjson.deserialize<{ requestId: string }>(payload);
+        observed.push(key.requestId);
+        value = { disposition: 0, failure: 0, results: [] };
+        break;
+      }
+      case "conversations.closeInputAttempt": {
+        const key = superjson.deserialize<{ requestId: string }>(
+          route.request().postDataJSON() as ReturnType<
+            typeof superjson.serialize
+          >,
+        );
+        closures.push(key.requestId);
+        value = {
+          disposition: InputAttemptDisposition.INPUT_ATTEMPT_DISPOSITION_CLOSED,
+          results: [],
+        };
+        break;
+      }
+      case "auth.identity":
+        value = containerUser;
+        break;
+      case "computers.get":
+        if (containerInput.initial.type !== "detail") {
+          throw new Error("Fixture requires an Agent detail");
+        }
+        value = containerInput.initial.agent;
+        break;
+      case "conversations.region":
+      case "conversations.activity":
+        value = containerInput.initialConversation;
+        break;
+      case "conversations.model":
+        value = {};
+        break;
+      case "conversations.messages":
+        value = containerInput.initialMessages;
+        break;
+      default:
+        unexpected.push(method ?? route.request().url());
+        await route.abort();
+        return;
+    }
+    await route.fulfill({
+      json: { result: { data: superjson.serialize(value) } },
+    });
+  });
+
+  await page.goto(
+    "/iframe.html?id=chat-container-transport--enqueue-failure&viewMode=story",
+  );
+  const input = page.getByRole("textbox", { name: "Message", exact: true });
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await input.fill(text);
+  await send.click();
+  await firstStarted.promise;
+  await expect(input).toBeFocused();
+  await expect(input).toHaveText("");
+  await input.fill(text);
+  await expect(send).toBeEnabled();
+  await send.click();
+  await secondStarted.promise;
+  expect(sends).toHaveLength(2);
+  expect(sends.map((item) => item.text)).toEqual([text, text]);
+  expect(sends[0]?.requestId).not.toBe(sends[1]?.requestId);
+
+  const bubbles = page
+    .locator("section[data-kind='user']")
+    .filter({ hasText: text });
+  await expect(bubbles).toHaveCount(2);
+  release.resolve();
+  await expect.poll(() => observed).toContain(sends[0]?.requestId);
+  await page.clock.fastForward(31_000);
+  await expect(
+    bubbles.locator("button").filter({ hasText: /Delivery failed/i }),
+  ).toHaveCount(1);
+  await expect(
+    page
+      .locator("section[data-input-state='sending']")
+      .filter({ hasText: text }),
+  ).toHaveCount(1);
+  expect(observed.every((requestId) => requestId === sends[0]?.requestId)).toBe(
+    true,
+  );
+  expect(sends).toHaveLength(2);
+  const failure = page.getByRole("button", { name: "Delivery failed" });
+  await failure.click();
+  await page.getByRole("menuitem", { name: "Send again" }).click();
+  await expect.poll(() => sends).toHaveLength(3);
+  const retry = sends[2]?.requestId;
+  await expect.poll(() => observed).toContain(retry);
+  await page.clock.fastForward(31_000);
+  await expect(failure).toHaveCount(1);
+  await failure.click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  await expect.poll(() => closures).toEqual([retry, sends[0]?.requestId]);
+  await expect(bubbles).toHaveCount(1);
+  expect(unexpected).toEqual([]);
+});
+
+test("a saved offline removal survives a retained row and closes it after reconnecting", async ({
+  page,
+}) => {
+  await installChatChanges(page, false);
+  let closed = false;
+  const closures: unknown[] = [];
+  await page.route(chatRpc, async (route) => {
+    const method = new URL(route.request().url()).pathname.split("/").at(-1);
+    let value: unknown;
+    switch (method) {
+      case "auth.identity":
+        value = containerUser;
+        break;
+      case "computers.get":
+        if (containerInput.initial.type !== "detail") {
+          throw new Error("Missing Agent");
+        }
+        value = containerInput.initial.agent;
+        break;
+      case "conversations.messages":
+        value = containerInput.initialMessages;
+        break;
+      case "conversations.model":
+        value = {};
+        break;
+      case "conversations.activity":
+      case "conversations.region":
+        value = closed
+          ? containerInput.initialConversation
+          : containerFailure.initialConversation;
+        break;
+      case "conversations.closeInputAttempt":
+        closures.push(route.request().postDataJSON());
+        closed = true;
+        value = {
+          disposition: InputAttemptDisposition.INPUT_ATTEMPT_DISPOSITION_CLOSED,
+          results: [],
+        };
+        break;
+      default:
+        throw new Error(`Unexpected offline-removal request: ${method}`);
+    }
+    await route.fulfill({
+      json: { result: { data: superjson.serialize(value) } },
+    });
+  });
+  await page.goto("/index.html");
+  await page.evaluate(async ({ id, email }) => {
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("chapchoo-chat-attempts", 1);
+      open.onupgradeneeded = () => {
+        open.result
+          .createObjectStore("attempts", { keyPath: "key" })
+          .createIndex("scope", "scope");
+      };
+      open.onerror = () =>
+        reject(
+          new Error("Could not open the fixture outbox", { cause: open.error }),
+        );
+      open.onsuccess = () => {
+        const database = open.result;
+        const transaction = database.transaction("attempts", "readwrite");
+        const store = transaction.objectStore("attempts");
+        for (const account of [id, email]) {
+          const scope = JSON.stringify([account, "team", "agent"]);
+          store.put({
+            key: JSON.stringify([scope, "failed-request"]),
+            scope,
+            failure: true,
+            removeRequested: true,
+            attempt: {
+              agentId: "agent",
+              conversationId: "conversation",
+              requestId: "failed-request",
+              operationId: "failed-input",
+              bubbleId: "failed-request",
+              text: "Retained failed queue item",
+              files: [],
+              expiresAt: Date.now() - 30_000,
             },
           });
-        } else {
-          await route.fulfill({
-            contentType: "application/json",
-            body: JSON.stringify({
-              result: { data: superjson.serialize(void 0) },
+        }
+        transaction.oncomplete = () => {
+          database.close();
+          resolve();
+        };
+        transaction.onabort = () =>
+          reject(
+            new Error("Could not seed the fixture outbox", {
+              cause: transaction.error,
             }),
-          });
-        }
-        return;
-      }
-      let value: unknown;
-      switch (method) {
-        case "conversations.inputAcceptance": {
-          const query = route.request().postDataJSON() as {
-            json: { requestId: string; conversationId: string };
-          };
-          expect(query.json.conversationId).toBe("conversation");
-          expect(sends[0]).toMatchObject({
-            json: { requestId: query.json.requestId },
-          });
-          value = confirmed
-            ? {
-                id: "confirmed",
-                conversationId: "conversation",
-                requestId: query.json.requestId,
-              }
-            : null;
-          break;
-        }
-        case "auth.identity":
-          value = containerUser;
-          break;
-        case "computers.get":
-          if (containerInput.initial.type !== "detail") {
-            throw new Error("Fixture requires an Agent detail");
-          }
-          value = containerInput.initial.agent;
-          break;
-        case "conversations.region":
-        case "conversations.activity":
-          value =
-            missing || (first && !sends.length)
-              ? firstAttachmentContainerInput.initialConversation
-              : containerInput.initialConversation;
-          break;
-        case "conversations.model":
-          value = {};
-          break;
-        case "conversations.messages":
-          value = first
-            ? firstAttachmentContainerInput.initialMessages
-            : containerInput.initialMessages;
-          break;
-        default:
-          unexpected.push(method ?? route.request().url());
-          await route.abort();
-          return;
-      }
-      await route.fulfill({
-        contentType: "application/json",
-        body: JSON.stringify({ result: { data: superjson.serialize(value) } }),
-      });
+          );
+      };
     });
-    await page.goto(
-      `/iframe.html?id=chat-container-transport--${first ? "first-attachments" : "enqueue-failure"}&viewMode=story`,
-    );
-    const input = page.getByRole("textbox", { name: "Message", exact: true });
-    await expect(input).toBeEnabled();
-    const draft = "Keep this exact failed draft 🙂";
-    await input.fill(draft);
-    await input.evaluate((node) => {
-      node.setAttribute("data-blurs", "0");
-      node.addEventListener("blur", () =>
-        node.setAttribute(
-          "data-blurs",
-          String(Number(node.getAttribute("data-blurs")) + 1),
-        ),
-      );
-    });
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await admitted.promise;
-    await expect(input).toBeEnabled();
-    await expect(input).toBeFocused();
-    await expect(input).toHaveAttribute("aria-readonly", "true");
-    await expect(input).toHaveAttribute("data-blurs", "0");
-    await expect(
-      page.getByRole("button", { name: "Send", exact: true }),
-    ).toBeDisabled();
-    await input.press("End");
-    await input.pressSequentially(" must not alter the pending draft");
-    const bubble = page.locator("[data-user-bubble]");
-    await expect(input).toHaveText("");
-    await expect(bubble).toContainText(draft);
-    await expect(bubble).toHaveCSS("opacity", "0.6");
-    await input.press("Enter");
-    if (first) {
-      const request = superjson.deserialize<{ conversationId?: string }>(
-        sends[0] as ReturnType<typeof superjson.serialize>,
-      );
-      expect(request.conversationId).toBeUndefined();
-    }
-    release.resolve();
-    if (outcome !== "accepted") {
-      if (interrupted) {
-        await expect(
-          page
-            .locator("[data-activity-indicator]")
-            .getByLabel("Loading conversation…"),
-        ).toBeVisible();
-        await expect(page.locator("#chat-input-error")).toHaveCount(0);
-        await expect(bubble).toContainText(draft);
-        await expect(input).toHaveText("");
-        await expect(input).toHaveAttribute("aria-readonly", "true");
-        if (missing) {
-          await page.getByRole("button", { name: /^Activity: / }).click();
-          await page.getByRole("button", { name: "Set aside" }).click();
-          await expect(input).toHaveAttribute("aria-readonly", "false");
-          await input.fill("A different message");
-          await expect(
-            page.getByRole("button", { name: "Send", exact: true }),
-          ).toBeEnabled();
-          await expect(bubble).toHaveCount(1);
-          await expect(bubble).toContainText(draft);
-          expect(sends).toHaveLength(1);
-          expect(unexpected).toEqual([]);
-          return;
-        }
-        confirmed = true;
-        await expect(input).toHaveAttribute("aria-readonly", "false");
-      } else {
-        await expect(page.locator("#chat-input-error")).toHaveText(
-          "The server rejected the request.",
-        );
-        await expect(input).toHaveText(draft);
-      }
-    } else {
-      await expect(page.locator("#chat-input-error")).toHaveCount(0);
-      await expect(input).toHaveText("");
-    }
-    await expect(input).toBeFocused();
-    await expect(input).toHaveAttribute("aria-readonly", "false");
-    await expect(input).toHaveAttribute("data-blurs", "0");
-    await expect(page.locator("[data-input-operation]")).toHaveCount(0);
-    await expect(bubble).toHaveCount(outcome === "rejected" ? 0 : 1);
-    expect(sends).toHaveLength(1);
-    expect(unexpected).toEqual([]);
-  });
-}
+  }, containerUser);
+  await page.goto(
+    "/iframe.html?id=chat-container-transport--removal-race&viewMode=story",
+  );
+  const outgoing = page
+    .getByRole("log")
+    .getByText("Retained failed queue item", { exact: true });
+  await expect(outgoing).toHaveCount(1);
+  expect(closures).toHaveLength(0);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("chat-fixture-ready")),
+  );
+  await expect
+    .poll(() => closures)
+    .toMatchObject([
+      { json: { requestId: "failed-request", operationId: "failed-input" } },
+    ]);
+  await expect(outgoing).toHaveCount(0);
+});
 
 test("Delete removes the queue item and invalidates only the earlier in-flight read", async ({
   page,
@@ -1261,9 +1370,12 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
         return reply(route, {});
       case "conversations.region":
         return reply(route, containerInput.initialConversation);
-      case "conversations.deleteInput":
+      case "conversations.closeInputAttempt":
         deleted = true;
-        return reply(route, void 0);
+        return reply(route, {
+          disposition: InputAttemptDisposition.INPUT_ATTEMPT_DISPOSITION_CLOSED,
+          results: [],
+        });
       case "conversations.activity":
         reads++;
         if (reads === 1) {

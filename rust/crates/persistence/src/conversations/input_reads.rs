@@ -21,6 +21,9 @@ pub struct RetryConversationInput {
 }
 pub struct RetainedConversationInput {
     pub reference: ConversationInputReference,
+    pub expires_at: Option<i64>,
+    pub lineage_id: Option<String>,
+    pub failure: Option<ConversationAttemptFailure>,
     pub bytes: i64,
     pub attachments: Vec<super::messages::ConversationMessageAttachment>,
 }
@@ -300,6 +303,14 @@ impl Store {
             target_snapshot: Option<String>,
             #[diesel(sql_type=BigInt)]
             accepted_at: i64,
+            #[diesel(sql_type=Nullable<BigInt>)]
+            expires_at: Option<i64>,
+            #[diesel(sql_type=Nullable<IdentitySql>)]
+            lineage_id: Option<EntityId>,
+            #[diesel(sql_type=diesel::sql_types::Bool)]
+            failed: bool,
+            #[diesel(sql_type=Nullable<Text>)]
+            failure_cause: Option<String>,
             #[diesel(sql_type=BigInt)]
             bytes: i64,
         }
@@ -312,10 +323,16 @@ impl Store {
             matches(&row, scope, agent)?;
             let query = match dialect {
                 Dialect::Postgres => {
-                    "SELECT i.id,i.request_id,i.target_snapshot,i.accepted_at,CAST(COALESCE(octet_length(i.submitted_text),0) AS BIGINT) AS bytes FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id WHERE i.conversation_id=? AND (c.source_snapshot=? OR (c.source_snapshot IS NULL AND ? IS NULL)) AND (i.accepted_at<? OR (i.accepted_at=? AND i.request_id<?)) ORDER BY i.accepted_at DESC,i.request_id DESC LIMIT ?"
+                    "SELECT i.id,i.request_id,i.target_snapshot,i.accepted_at,a.expires_at,a.lineage_id,
+                        (i.queue_state='ERROR') AS failed,i.failure_cause,CAST(COALESCE(octet_length(i.submitted_text),0) AS BIGINT) AS bytes FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id
+                     LEFT JOIN chat_input_admissions a ON a.id=i.id AND a.conversation_id=i.conversation_id
+                     WHERE i.conversation_id=? AND (c.source_snapshot=? OR (c.source_snapshot IS NULL AND ? IS NULL)) AND (i.accepted_at<? OR (i.accepted_at=? AND i.request_id<?)) ORDER BY i.accepted_at DESC,i.request_id DESC LIMIT ?"
                 }
                 Dialect::Sqlite => {
-                    "SELECT i.id,i.request_id,i.target_snapshot,i.accepted_at,CAST(COALESCE(length(CAST(i.submitted_text AS BLOB)),0) AS BIGINT) AS bytes FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id WHERE i.conversation_id=? AND (c.source_snapshot=? OR (c.source_snapshot IS NULL AND ? IS NULL)) AND (i.accepted_at<? OR (i.accepted_at=? AND i.request_id<?)) ORDER BY i.accepted_at DESC,i.request_id DESC LIMIT ?"
+                    "SELECT i.id,i.request_id,i.target_snapshot,i.accepted_at,a.expires_at,a.lineage_id,
+                        (i.queue_state='ERROR') AS failed,i.failure_cause,CAST(COALESCE(length(CAST(i.submitted_text AS BLOB)),0) AS BIGINT) AS bytes FROM conversation_inputs i JOIN conversations c ON c.id=i.conversation_id
+                     LEFT JOIN chat_input_admissions a ON a.id=i.id AND a.conversation_id=i.conversation_id
+                     WHERE i.conversation_id=? AND (c.source_snapshot=? OR (c.source_snapshot IS NULL AND ? IS NULL)) AND (i.accepted_at<? OR (i.accepted_at=? AND i.request_id<?)) ORDER BY i.accepted_at DESC,i.request_id DESC LIMIT ?"
                 }
             };
             let snapshot = scope.target.snapshot().map(SnapshotId::as_str);
@@ -367,6 +384,13 @@ impl Store {
                         accepted_at: value.accepted_at,
                     }
                     .reference()?,
+                    expires_at: value.expires_at,
+                    lineage_id: value
+                        .lineage_id
+                        .map(|id| id.to_dto(EntityKind::ConversationOperation)),
+                    failure: (value.expires_at.is_some() && value.failed)
+                        .then(|| ConversationAttemptFailure::read(value.failure_cause.as_deref()))
+                        .transpose()?,
                     bytes: value.bytes,
                     attachments,
                 });

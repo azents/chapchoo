@@ -18,7 +18,6 @@ import {
   Loader,
   Menu,
   ScrollArea,
-  Stack,
   Text,
 } from "@mantine/core";
 import { useLayoutEffect, useRef } from "react";
@@ -751,7 +750,7 @@ export function Chat(props: ChatProps): ReactElement {
                       editorRef={f.editorRef}
                       value={props.input}
                       writable
-                      pending={props.enqueuePending}
+                      pending={false}
                       label={c.message}
                       error={Boolean(props.inputError)}
                       placeholder={`${agent.name} · ${c.input}`}
@@ -923,21 +922,6 @@ export function Chat(props: ChatProps): ReactElement {
                 />
               )}
               {props.activityNotice}
-              {props.onSetAside ? (
-                <Stack gap="xs" align="start">
-                  <Text size="sm">{c.deliveryUnconfirmed}</Text>
-                  <Button
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => {
-                      props.onSetAside?.();
-                      props.onClose();
-                    }}
-                  >
-                    {c.setAside}
-                  </Button>
-                </Stack>
-              ) : null}
               {refreshIssue ? (
                 <RetryNotice
                   message={refreshIssue}

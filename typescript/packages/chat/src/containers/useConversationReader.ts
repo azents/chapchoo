@@ -1,7 +1,7 @@
 "use client";
 import {
   mergeConversationRegion,
-  removeConversationInput,
+  settleConversationInput,
 } from "@chapchoo/web-core/conversation-state";
 import { useChanges, useConnected, affects } from "../changes";
 import { useDocumentVisibility, useWindowEvent } from "@mantine/hooks";
@@ -11,6 +11,7 @@ import type {
   ConversationAnchor,
   ConversationRegion,
   InputHistoryAnchor,
+  InputReceipt,
 } from "@chapchoo/web-core/conversation-types";
 
 // Bound retained presentation if the next read never settles.
@@ -45,10 +46,11 @@ export function useConversationReader(
   refresh: () => void;
   older: () => void;
   latest: () => void;
-  removeInput: (
+  settleInput: (
     id: string,
     conversationId: string,
     snapshotId?: string,
+    accepted?: InputReceipt,
   ) => void;
 } {
   const changes = useChanges();
@@ -393,12 +395,13 @@ export function useConversationReader(
     paginationReset,
     readingOlder,
     refresh: request,
-    removeInput: (id, conversationId, snapshotId) => {
-      current.current = removeConversationInput(
+    settleInput: (id, conversationId, snapshotId, accepted) => {
+      current.current = settleConversationInput(
         current.current,
         id,
         conversationId,
         snapshotId,
+        accepted,
       );
       setRegion(current.current);
     },

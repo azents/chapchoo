@@ -5,7 +5,7 @@ pub(crate) mod connections;
 pub(crate) mod files;
 pub(crate) mod github;
 pub(crate) mod mac_host;
-mod message_cache;
+pub(crate) mod message_cache;
 pub(crate) mod notifications;
 pub(crate) mod operations;
 mod registry;

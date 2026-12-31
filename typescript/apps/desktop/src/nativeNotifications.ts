@@ -20,10 +20,18 @@ export interface NotificationReplyScope {
   conversationId: string;
 }
 
+interface SavedReplyAttempt {
+  requestId: string;
+  snapshotId: string | null;
+}
+
 export interface SavedNotificationReply {
   target: NativeNotification;
   text: string;
   attempted: boolean;
+  attemptTarget?: SavedReplyAttempt | null;
+  retry?: SavedReplyAttempt | null;
+  removalRequested?: boolean;
 }
 
 export const nativeNotifications = {
@@ -57,8 +65,16 @@ export const nativeNotifications = {
   claim(
     scope: NotificationReplyScope,
     id: string,
+    snapshotId: string | undefined,
   ): Promise<SavedNotificationReply | null> {
-    return invoke("desktop_notification_reply_claim", { scope, id });
+    return invoke("desktop_notification_reply_claim", {
+      scope,
+      id,
+      snapshotId,
+    });
+  },
+  markRemoval(scope: NotificationReplyScope, id: string): Promise<void> {
+    return invoke("desktop_notification_reply_mark_removal", { scope, id });
   },
   remove(scope: NotificationReplyScope, id: string): Promise<void> {
     return invoke("desktop_notification_reply_remove", { scope, id });

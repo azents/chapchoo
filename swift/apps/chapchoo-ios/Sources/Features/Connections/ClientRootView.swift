@@ -1087,8 +1087,10 @@ private struct ClientWorkspaceView: View {
       drawer = nil
       openedNotification = OpenedNotification(id: intent.id, target: target, page: page)
       selected = agent
-      if let reply = try intent.reply?.claimForDelivery() {
-        _ = try await active.send(reply.draft, snapshot: snapshot)
+      if let reply = try intent.reply?.claimForDelivery(
+        snapshotID: snapshot.capture.hasSnapshotID ? snapshot.capture.snapshotID : nil)
+      {
+        _ = try await active.sendSavedReply(reply.draft, snapshot: snapshot)
         try reply.remove()
       }
       if !intent.finishesOnVisibility { push.finish(intent.id) }

@@ -50,7 +50,7 @@ pub enum ConversationAttemptFailure {
     AttachmentUnavailable,
 }
 impl ConversationAttemptFailure {
-    fn read(value: Option<&str>) -> Result<Self, StoreError> {
+    pub(super) fn read(value: Option<&str>) -> Result<Self, StoreError> {
         Ok(match value {
             None | Some("MISSING_DELIVERY_EVIDENCE") => Self::MissingDeliveryEvidence,
             Some("AUTHORIZATION_LOST") => Self::AuthorizationLost,
@@ -164,6 +164,64 @@ macro_rules! find_admission {
     }};
 }
 pub(super) use find_admission;
+
+// Only an exact failed legacy row can enter the versioned recovery namespace.
+macro_rules! map_legacy_input {
+    ($connection:expr, $dialect:expr, $owner:expr, $agent:expr, $conversation:expr,
+     $operation:expr, $request:expr, $snapshot:expr) => {{
+        let conversation = $conversation;
+        let operation = $operation;
+        super::inputs::require_unambiguous_request_key!(
+            $connection,
+            $dialect,
+            conversation,
+            $request
+        );
+        let prior = diesel::sql_query($dialect.query(
+            "SELECT i.* FROM conversation_inputs i
+             JOIN conversations c ON c.id=i.conversation_id
+             WHERE c.agent_id=? AND i.conversation_id=? AND i.id=? AND i.request_id=?
+               AND i.queue_state='ERROR'
+               AND NOT EXISTS (SELECT 1 FROM conversation_input_delivery d
+                   WHERE d.operation_id=i.id AND d.delivery_state IN ('INSERTED','STEERED'))",
+        ))
+        .bind::<IdentitySql, _>($agent)
+        .bind::<IdentitySql, _>(conversation)
+        .bind::<IdentitySql, _>(operation)
+        .bind::<Text, _>($request)
+        .get_result::<super::inputs::InputRow>($connection)
+        .await?
+        .receipt()?;
+        if prior.target.snapshot().map(SnapshotId::as_str) != $snapshot {
+            return Err(StoreError::Conflict);
+        }
+        let fingerprint =
+            chapchoo_crypto::payload_fingerprint("chat-legacy-input-v1", &[prior.id.as_bytes()]);
+        diesel::sql_query($dialect.query(
+            "INSERT INTO chat_input_admissions(
+                 id,agent_id,owner_user_id,conversation_id,request_id,first_send,
+                 target_snapshot,fingerprint,accepted_at,expires_at,lineage_id
+             ) VALUES(?,?,?,?,?,FALSE,?,?,?,?,?)",
+        ))
+        .bind::<IdentitySql, _>(operation)
+        .bind::<IdentitySql, _>($agent)
+        .bind::<IdentitySql, _>($owner)
+        .bind::<IdentitySql, _>(conversation)
+        .bind::<Text, _>($request)
+        .bind::<Nullable<Text>, _>($snapshot)
+        .bind::<Binary, _>(fingerprint.as_slice())
+        .bind::<BigInt, _>(prior.accepted_at)
+        .bind::<BigInt, _>(
+            prior
+                .accepted_at
+                .saturating_add(super::input_queue::INPUT_LIFETIME_MS),
+        )
+        .bind::<IdentitySql, _>(operation)
+        .execute($connection)
+        .await?;
+    }};
+}
+pub(super) use map_legacy_input;
 
 macro_rules! is_independent_admission {
     ($connection:expr, $dialect:expr, $conversation:expr, $operation:expr) => {{
@@ -372,9 +430,20 @@ impl Store {
                 self, connection, dialect, actor, agent, now
             );
             let now = recheck_input_owner!(self, connection, dialect, actor, owner);
-            let admission = find_admission!(
+            let mut admission = find_admission!(
                 connection, dialect, owner, agent, conversation, key.request_id
             );
+            if admission.is_none()
+                && let Some((conversation, operation)) = conversation.zip(expected_operation)
+            {
+                map_legacy_input!(
+                    connection, dialect, owner, agent, conversation, operation,
+                    key.request_id, requested_snapshot
+                );
+                admission = find_admission!(
+                    connection, dialect, owner, agent, Some(conversation), key.request_id
+                );
+            }
             if let Some(admission) = admission {
                 if expected_operation.is_some_and(|expected| {
                     admission.accepted_at.is_none() || expected != admission.id

@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { InputAttemptDisposition } from "@chapchoo/rpc-client/wire/conversations";
+import { inputAttemptClosed } from "@chapchoo/chat/containers/useChatSubmissions";
 import { listen } from "@tauri-apps/api/event";
 import type { ConversationMessageRegion } from "@chapchoo/web-core/conversation-message-types";
-import type { ConversationRecord } from "@chapchoo/web-core/conversation-types";
+import type {
+  InputReceipt,
+  ConversationRecord,
+} from "@chapchoo/web-core/conversation-types";
 import { nativeNotifications } from "./nativeNotifications";
 import type {
   NativeNotification,
+  NotificationReplyScope,
   SavedNotificationReply,
 } from "./nativeNotifications";
 import type { ClientScope } from "./clientProtocol";
@@ -26,6 +32,57 @@ interface NotificationChat {
   openFrom: (receipt: { order: bigint; receiptId: string }) => void;
   preserveHistory: () => void;
   refresh: () => void;
+}
+
+async function findAcceptance(
+  operations: ChatOperations,
+  agentId: string,
+  conversationId: string,
+  reply: SavedNotificationReply,
+): Promise<{ receipt?: InputReceipt; failed: boolean }> {
+  for (const attempt of [reply.retry, reply.attemptTarget]) {
+    if (!attempt) continue;
+    const status = await operations.readAttempt({
+      agentId,
+      conversationId,
+      requestId: attempt.requestId,
+    });
+    if (status.acceptance) {
+      return {
+        receipt: status.acceptance,
+        failed:
+          status.disposition ===
+          InputAttemptDisposition.INPUT_ATTEMPT_DISPOSITION_FAILED,
+      };
+    }
+  }
+  if (!reply.attemptTarget && reply.attempted && reply.target.replyId) {
+    const receipt = await operations.acceptance({
+      agentId,
+      conversationId,
+      requestId: reply.target.replyId,
+    });
+    return { receipt: receipt ?? undefined, failed: false };
+  }
+  return { failed: false };
+}
+
+async function closeSavedReply(
+  operations: ChatOperations,
+  scope: NotificationReplyScope,
+  reply: SavedNotificationReply,
+): Promise<boolean> {
+  for (const attempt of [reply.retry, reply.attemptTarget]) {
+    if (!attempt) continue;
+    const disposition = await operations.closeAttempt({
+      agentId: scope.agentId,
+      conversationId: scope.conversationId,
+      snapshotId: attempt.snapshotId ?? undefined,
+      requestId: attempt.requestId,
+    });
+    if (!inputAttemptClosed(disposition.disposition)) return false;
+  }
+  return true;
 }
 
 interface NotificationActions {
@@ -85,11 +142,21 @@ export function useNativeNotification({
       const requestId = reply.target.replyId;
       if (requestId && reply.attempted) {
         try {
-          const receipt = await operations.acceptance({ ...scope, requestId });
-          if (
-            receipt?.requestId === requestId &&
-            receipt.conversationId === scope.conversationId
-          ) {
+          if (reply.removalRequested) {
+            if (await closeSavedReply(operations, scope, reply)) {
+              await nativeNotifications.remove(scope, requestId);
+              continue;
+            }
+            outstanding.push(reply);
+            continue;
+          }
+          const { receipt, failed } = await findAcceptance(
+            operations,
+            scope.agentId,
+            scope.conversationId,
+            reply,
+          );
+          if (!failed && receipt?.conversationId === scope.conversationId) {
             await nativeNotifications.remove(scope, requestId);
             continue;
           }
@@ -104,7 +171,7 @@ export function useNativeNotification({
   useEffect(() => {
     if (!ready || !scope) return;
     void load().catch(() => setIssue("saved"));
-  }, [load, ready, scope]);
+  }, [load, ready, scope, writable]);
   useEffect(() => {
     if (!scope) return;
     const subscription = listen<NativeNotification>(
@@ -134,39 +201,50 @@ export function useNativeNotification({
       setBusy(true);
       setIssue(undefined);
       try {
-        const receipt = await operations.acceptance({
-          ...scope,
-          requestId: id,
-        });
-        if (receipt) {
-          if (
-            receipt.requestId !== id ||
-            receipt.conversationId !== scope.conversationId
-          ) {
-            setIssue("unavailable");
-            return;
-          }
+        const previous = replies.find((reply) => reply.target.replyId === id);
+        if (!previous || previous.removalRequested) return;
+        const { receipt, failed } = await findAcceptance(
+          operations,
+          scope.agentId,
+          scope.conversationId,
+          previous,
+        );
+        if (!failed && receipt?.conversationId === scope.conversationId) {
           await nativeNotifications.remove(scope, id);
           refresh();
           return;
         }
-        const reply = await nativeNotifications.claim(scope, id);
-        const requestId = reply?.target.replyId;
+        const reply = await nativeNotifications.claim(scope, id, snapshot);
+        const requestId = reply?.retry?.requestId;
         if (!reply || !requestId) return;
+        const parent = failed
+          ? [previous.retry, previous.attemptTarget].find(
+              (item) => item?.requestId === receipt?.requestId,
+            )
+          : (reply.attemptTarget ?? previous.retry);
         const result = await operations.send({
           agentId: scope.agentId,
           conversationId: scope.conversationId,
           requestId,
-          snapshot,
+          snapshot: reply.retry?.snapshotId ?? undefined,
           text: reply.text,
           uploadIds: [],
+          retryParent: parent
+            ? {
+                agentId: scope.agentId,
+                conversationId: scope.conversationId,
+                requestId: parent.requestId,
+                operationId: failed ? receipt?.id : undefined,
+                snapshotId: parent.snapshotId ?? undefined,
+              }
+            : undefined,
         });
         if (
           result.type === "accepted" &&
           result.receipt.requestId === requestId &&
           result.receipt.conversationId === scope.conversationId
         ) {
-          await nativeNotifications.remove(scope, requestId);
+          await nativeNotifications.remove(scope, id);
           refresh();
         } else {
           setIssue("saved");
@@ -179,7 +257,7 @@ export function useNativeNotification({
         await load().catch(() => setIssue("saved"));
       }
     },
-    [load, operations, refresh, scope, snapshot, writable],
+    [load, operations, refresh, replies, scope, snapshot, writable],
   );
 
   useEffect(() => {
@@ -264,7 +342,7 @@ export function useNativeNotification({
   function discard(id: string): void {
     if (!scope) return;
     void nativeNotifications
-      .remove(scope, id)
+      .markRemoval(scope, id)
       .then(load)
       .catch(() => setIssue("saved"));
   }

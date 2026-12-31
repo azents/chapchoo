@@ -1,23 +1,28 @@
 "use client";
+import { useChanges, useConnected } from "@chapchoo/chat/changes";
 import {
   InstructionEvidenceContent,
   InstructionEvidenceNotice,
 } from "@chapchoo/chat/components/InstructionEvidence";
 import { SupplyContent } from "@chapchoo/chat/components/Supply";
 import { useChatNotifications } from "@chapchoo/chat/containers/useChatNotifications";
-import { useChatSubmissions } from "@chapchoo/chat/containers/useChatSubmissions";
+import {
+  ChatSubmissionRejected,
+  inputAttemptClosed,
+  useChatSubmissions,
+} from "@chapchoo/chat/containers/useChatSubmissions";
 import { useFloatingChat } from "@chapchoo/chat/containers/useFloatingChat";
 import { useComposerVoice } from "@chapchoo/chat/containers/useVoiceCall";
 import {
   activityStatus,
   chatCopy,
   chatProgressStatus,
-  requestErrorLabel,
 } from "@chapchoo/chat/copy";
 import { instructionEvidenceCopy } from "@chapchoo/chat/instructionEvidenceCopy";
 import { modelSelectionCopy } from "@chapchoo/chat/modelSelectionCopy";
 import { HeaderControlsContext } from "@chapchoo/ui/AppHeader";
 import { AppNavigationContext } from "@chapchoo/ui/AppNavigation";
+import { AuthenticationContext } from "@chapchoo/web-core/auth-context";
 import {
   computerAttachmentPower,
   computerChatSendAvailable,
@@ -30,19 +35,11 @@ import {
 import { useDisplay } from "@chapchoo/web-core/display-context";
 import { useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
-import {
-  createElement,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { createElement, useContext, useEffect, useRef, useState } from "react";
 import { trpc } from "@/shared/rpc/client";
 import {
   requestCode,
   requestError,
-  requestReason,
   retryTransientRead,
 } from "@/shared/rpc/request-error";
 import { useAgentsContainer } from "../../containers/useAgentsContainer";
@@ -71,11 +68,13 @@ import type {
   RetainedInputAction,
 } from "../types";
 import type { RequestError } from "@/shared/rpc/request-error";
+import type { ChatAttempt } from "@chapchoo/chat/containers/useChatSubmissions";
 import type { QuestionDraft } from "@chapchoo/web-core/conversation-form";
 import type {
   ConversationAnswer,
   ConversationRecord,
   ConversationRegion,
+  InputAttemptKey,
   RetainedInputView,
 } from "@chapchoo/web-core/conversation-types";
 
@@ -106,7 +105,17 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.data.teamId,
     agent.id,
   ]);
+  const auth = useContext(AuthenticationContext);
+  const account =
+    auth?.state.type === "AUTHENTICATED"
+      ? auth.state.user.id
+      : product.data.identity;
+  const outboxScope = JSON.stringify([account, product.data.teamId, agent.id]);
+  const changes = useChanges();
+  const connectionVerified = useConnected(changes);
   const [input, setInput] = useConversationTaskDraft(draftScope);
+  const draftGeneration = useRef(0);
+  const sentGeneration = useRef<number | null>(null);
   const taskSheet = useAgentTasksContainer();
   const [activityOpen, setOpened] = useState(false);
   const [settingsPage, setSettingsPage] = useState<ChatSettingsPage | null>(
@@ -121,12 +130,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
   const opened =
     !history && (activityOpen || taskSheet.route.page !== "preview");
   const chatNavigation = useChatNavigation();
-  const [inputError, setInputError] = useState<{
-    agentId: string;
-    conversationId?: string;
-    requestId: string;
-    error: RequestError;
-  }>();
   const [drafts, setDrafts] = useState<Partial<Record<string, QuestionDraft>>>(
     {},
   );
@@ -141,7 +144,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     state: ConversationControls["stop"];
     error?: RequestError;
   } | null>(null);
-  const inputBusy = useRef(false);
+  const fileBusy = useRef(false);
   const [fileDraft, setFileDraft] = useConversationFileDraft(draftScope);
   const [uploadProgress, setUploadProgress] = useState<{
     completed: number;
@@ -152,15 +155,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     key: string;
     error: ChatFileError;
   } | null>(null);
-  const [unsettled, setUnsettled] = useState<{
-    agentId: string;
-    conversationId?: string;
-    requestId: string;
-    text: string;
-    files: File[];
-    fileKey: string;
-  } | null>(null);
-  const deletionBusy = useRef(false);
+  const inputActionsBusy = useRef(new Set<string>());
   const [inputActions, setInputActions] = useState<
     Partial<Record<string, RetainedInputAction>>
   >({});
@@ -168,10 +163,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
   const stopBusy = useRef(false);
   const utils = trpc.useUtils();
   const sendMutation = trpc.conversations.send.useMutation({ retry: false });
-  const retryMutation = trpc.conversations.retryInput.useMutation({
-    retry: false,
-  });
-  const deleteMutation = trpc.conversations.deleteInput.useMutation({
+  const closeAttempt = trpc.conversations.closeInputAttempt.useMutation({
     retry: false,
   });
   const answerMutation = trpc.conversations.answer.useMutation({
@@ -233,74 +225,6 @@ export function useChatContainer(props: ChatInput): ChatProps {
       messageReader.older();
     }
   }, [messageReader, opened, reportRequests]);
-  const { submissions, enqueue, reject } = useChatSubmissions(
-    region,
-    messageReader.region,
-  );
-  // The first text Send can create a conversation before its response is lost.
-  // Discover the ID from the normal read path, then query the original request.
-  const acceptanceConversation =
-    unsettled?.conversationId ??
-    region.header.conversationId ??
-    messageReader.region.conversationId;
-  const canCheckAcceptance =
-    unsettled != null && Boolean(acceptanceConversation);
-  const exactInput = trpc.conversations.inputAcceptance.useQuery(
-    {
-      agentId: unsettled?.agentId ?? agent.id,
-      conversationId: acceptanceConversation ?? "unselected",
-      requestId: unsettled?.requestId ?? "unselected",
-    },
-    {
-      enabled: canCheckAcceptance,
-      refetchInterval: canCheckAcceptance ? 1500 : false,
-      retry: false,
-    },
-  );
-  // Releasing the editor never removes the submission or retries its effect.
-  const releaseComposer = useCallback(() => {
-    if (!unsettled) {
-      return;
-    }
-    setInput((current) => (current === unsettled.text ? "" : current));
-    setFileDraft((current) =>
-      current.key === unsettled.fileKey && current.files === unsettled.files
-        ? { key: unsettled.fileKey, files: [], uploadIds: [] }
-        : current,
-    );
-    setInputError(void 0);
-    setUnsettled(null);
-  }, [setFileDraft, setInput, unsettled]);
-  useEffect(() => {
-    if (!unsettled || !acceptanceConversation) {
-      return;
-    }
-    const { requestId } = unsettled;
-    const conversationId = acceptanceConversation;
-    const accepted =
-      (exactInput.data?.requestId === requestId &&
-        exactInput.data.conversationId === conversationId) ||
-      region.inputs?.some(
-        (item) =>
-          item.requestId === requestId &&
-          item.conversationId === conversationId,
-      ) ||
-      (messageReader.region.conversationId === conversationId &&
-        messageReader.region.messages.some(
-          (item) => item.sourceInputRequestId === requestId,
-        ));
-    if (!accepted) {
-      return;
-    }
-    releaseComposer();
-  }, [
-    releaseComposer,
-    unsettled,
-    acceptanceConversation,
-    exactInput.data,
-    region.inputs,
-    messageReader.region,
-  ]);
   const stopTarget = JSON.stringify([
     region.header.conversationId,
     region.header.native?.snapshotId,
@@ -430,10 +354,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
     product.access === "authorized" &&
     (!visibleConversation ||
       region.header.conversationId === visibleConversation);
+  const clientConnected = changes ? connectionVerified : !product.stale;
   const canSend =
     !region.header.workspaceMaintenance &&
     writable &&
-    computerChatSendAvailable(computer, product.stale || product.pending);
+    computerChatSendAvailable(computer, !clientConnected);
   const nativeWritable =
     writable &&
     effectAvailable &&
@@ -453,8 +378,45 @@ export function useChatContainer(props: ChatInput): ChatProps {
       : void 0,
     region.header.native?.nativeSessionId,
   );
-  const enqueuePending = sendMutation.isPending || unsettled != null;
-  const voice = useComposerVoice(call, input, files, enqueuePending);
+  const voice = useComposerVoice(call, input, files);
+  const outbox = useChatSubmissions(
+    {
+      scope: outboxScope,
+      authorized: product.access === "authorized",
+      connected: clientConnected,
+      readAttempt: (attempt) =>
+        utils.conversations.readInputAttempt.fetch(attemptKey(attempt)),
+      closeAttempt: (attempt) => closeAttempt.mutateAsync(attemptKey(attempt)),
+      closed: (attempt) => {
+        if (
+          attempt.operationId &&
+          attempt.conversationId &&
+          attempt.conversationId === region.header.conversationId
+        ) {
+          reader.settleInput(
+            attempt.operationId,
+            attempt.conversationId,
+            region.header.source?.snapshotId,
+          );
+        }
+      },
+      refresh: () => {
+        void refreshAfterEffect();
+      },
+    },
+    region,
+    messageReader.region,
+  );
+
+  function attemptKey({
+    agentId,
+    conversationId,
+    snapshotId,
+    requestId,
+    operationId,
+  }: InputAttemptKey) {
+    return { agentId, conversationId, snapshotId, requestId, operationId };
+  }
   const scope = JSON.stringify([
     region.header.agentId,
     region.header.conversationId,
@@ -506,14 +468,14 @@ export function useChatContainer(props: ChatInput): ChatProps {
     });
   }
   async function stageFiles(selected: File[]): Promise<void> {
-    if (!writable || inputBusy.current || unsettled || !selected.length) {
+    if (!writable || fileBusy.current || !selected.length) {
       return;
     }
     if (files.length + selected.length > 16) {
       setFileError({ key: fileKey, error: "count" });
       return;
     }
-    inputBusy.current = true;
+    fileBusy.current = true;
     const key = files.length ? fileDraft.key : fileKey;
     let destination =
       region.header.conversationId ??
@@ -558,113 +520,124 @@ export function useChatContainer(props: ChatInput): ChatProps {
       setFileError({ key, error: "upload" });
     } finally {
       setUploadProgress(null);
-      inputBusy.current = false;
+      fileBusy.current = false;
     }
   }
+  async function publishAttempt(
+    initial: ChatAttempt,
+    stage: boolean,
+  ): Promise<void> {
+    await outbox.submit(
+      initial,
+      async (frozen, update, requireLive, signal) => {
+        if ((await call?.waitForEnd?.()) === false) {
+          throw new Error("Voice call could not be closed");
+        }
+        let attempt = frozen;
+        if (stage && frozen.files.length) {
+          const uploadIds: string[] = [];
+          let destination = frozen.conversationId;
+          for (const file of frozen.files) {
+            requireLive();
+            const receipt = await uploadDraftAttachment(
+              product.basePath,
+              frozen.agentId,
+              file,
+              destination,
+              signal,
+            );
+            if (
+              typeof receipt === "string" ||
+              (destination && receipt.conversationId !== destination)
+            ) {
+              throw new Error("Chat attachment could not be staged");
+            }
+            destination = receipt.conversationId;
+            uploadIds.push(receipt.uploadId);
+          }
+          attempt = { ...frozen, conversationId: destination, uploadIds };
+          await update(attempt);
+        }
+        requireLive();
+        return utils.client.conversations.send
+          .mutate(
+            {
+              agentId: attempt.agentId,
+              conversationId: attempt.conversationId,
+              snapshotId: attempt.snapshotId,
+              requestId: attempt.requestId,
+              budgetMs: Math.max(1, attempt.expiresAt - Date.now()),
+              text: attempt.text,
+              uploadIds: attempt.uploadIds?.length ? attempt.uploadIds : void 0,
+              retryParent: attempt.parent,
+            },
+            { signal },
+          )
+          .catch((error: unknown) => {
+            if (requestError(error) === "rejected") {
+              throw new ChatSubmissionRejected(
+                "The server rejected the Chat attempt",
+              );
+            }
+            throw error;
+          });
+      },
+    );
+  }
+
   async function send(): Promise<void> {
-    const text = input;
-    if (!canSend || inputBusy.current || unsettled || !text.trim()) {
+    if (!canSend || !input.trim()) {
       return;
     }
     const uploadIds = files.length
       ? fileDraft.uploadIds.filter((id): id is string => id !== null)
       : [];
     if (uploadIds.length !== files.length) {
-      setFileError({ key: fileDraft.key, error: "upload" });
       return;
     }
-    inputBusy.current = true;
-    setInputError(void 0);
-    setFileError(null);
+    if (sentGeneration.current === draftGeneration.current) {
+      return;
+    }
+    sentGeneration.current = draftGeneration.current;
     const requestId = crypto.randomUUID();
-    const target = {
+    const attempt = {
       agentId: agent.id,
       conversationId:
         region.header.conversationId ??
         (files.length ? fileDraft.conversationId : void 0),
       snapshotId: region.header.source?.snapshotId,
+      text: input,
+      files: [...files],
+      uploadIds,
       requestId,
-      text,
+      bubbleId: requestId,
+      expiresAt: Date.now() + 30_000,
     };
-    enqueue({
-      ...target,
-      files,
-      awaitingFirstHeader:
-        !region.header.conversationId && Boolean(target.conversationId),
-    });
+    setFileError(null);
+    setInput("");
+    setFileDraft({ key: fileDraft.key, files: [], uploadIds: [] });
     floating.followLatest();
-    try {
-      if ((await call?.waitForEnd?.()) === false) {
-        reject(requestId);
-        setInputError({
-          agentId: target.agentId,
-          conversationId: target.conversationId,
-          requestId,
-          error: "rejected",
-        });
-        return;
-      }
-      await sendMutation.mutateAsync({
-        ...target,
-        ...(uploadIds.length ? { uploadIds } : {}),
-      });
-      setInput((current) => (current === text ? "" : current));
-      setFileDraft((current) =>
-        current.files === files
-          ? { key: current.key, files: [], uploadIds: [] }
-          : current,
-      );
-      floating.followLatest();
-    } catch (error) {
-      const outcome = requestError(error);
-      if (outcome === "rejected") {
-        reject(requestId);
-      }
-      const reason = requestReason(error);
-      if (
-        outcome === "rejected" &&
-        uploadIds.length &&
-        reason === "DOMAIN_REASON_ATTACHMENT_RESELECTION_REQUIRED"
-      ) {
-        setFileError({ key: fileDraft.key, error: "reselect" });
-        setFileDraft((current) =>
-          current.files === files
-            ? { ...current, uploadIds: current.uploadIds.map(() => null) }
-            : current,
-        );
-        return;
-      }
-      const limit =
-        reason === "DOMAIN_REASON_ATTACHMENT_FILE_BYTES"
-          ? "fileBytes"
-          : reason === "DOMAIN_REASON_ATTACHMENT_MESSAGE_BYTES"
-            ? "messageBytes"
-            : reason === "DOMAIN_REASON_ATTACHMENT_COUNT"
-              ? "count"
-              : null;
-      if (uploadIds.length && limit && outcome === "rejected") {
-        setFileError({ key: fileDraft.key, error: limit });
-        return;
-      }
-      if (outcome !== "rejected") {
-        setUnsettled({
-          ...target,
-          files,
-          fileKey: fileDraft.key,
-        });
-      } else {
-        setInputError({
-          agentId: target.agentId,
-          conversationId: target.conversationId,
-          requestId,
-          error: outcome,
-        });
-      }
-    } finally {
-      inputBusy.current = false;
-    }
-    await refreshAfterEffect();
+    await publishAttempt(attempt, false);
   }
+
+  function retrySubmission(attempt: ChatAttempt): void {
+    if (!canSend) {
+      return;
+    }
+    void publishAttempt(
+      {
+        ...attempt,
+        conversationId: attempt.conversationId ?? region.header.conversationId,
+        snapshotId: region.header.source?.snapshotId,
+        requestId: crypto.randomUUID(),
+        expiresAt: Date.now() + 30_000,
+        uploadIds: [],
+        parent: attempt.parent ?? attemptKey(attempt),
+      },
+      true,
+    );
+  }
+
   function currentFailedInput(
     value: RetainedInputView,
   ): RetainedInputView | null {
@@ -680,25 +653,44 @@ export function useChatContainer(props: ChatInput): ChatProps {
   }
   async function retryInput(value: RetainedInputView): Promise<void> {
     const current = currentFailedInput(value);
-    if (!current || deletionBusy.current || !writable) {
+    if (!current || !canSend) {
       return;
     }
-    deletionBusy.current = true;
     const snapshotId = region.header.source?.snapshotId;
     const key = inputKey(current);
+    if (inputActionsBusy.current.has(key)) {
+      return;
+    }
+    inputActionsBusy.current.add(key);
     setInputAction(key, { operation: "retry" });
     try {
-      await retryMutation.mutateAsync({
-        source: {
+      if (!current.text) {
+        throw new Error("Retained input body is unavailable");
+      }
+      const receipt = await sendMutation.mutateAsync({
+        agentId: agent.id,
+        conversationId: current.conversationId,
+        snapshotId,
+        requestId: crypto.randomUUID(),
+        budgetMs: 30_000,
+        text: current.text,
+        uploadIds: current.attachments?.length
+          ? current.attachments.map((item) => item.id)
+          : void 0,
+        retryParent: {
           agentId: agent.id,
           conversationId: current.conversationId,
-          snapshotId,
+          snapshotId: current.snapshotId,
+          requestId: current.requestId,
+          operationId: current.id,
         },
-        originalInputId: current.id,
-        originalRequestId: current.requestId,
-        requestId: crypto.randomUUID(),
       });
-      reader.removeInput(current.id, current.conversationId, snapshotId);
+      reader.settleInput(
+        current.id,
+        current.conversationId,
+        snapshotId,
+        receipt,
+      );
       floating.followLatest();
       setInputAction(key, void 0);
     } catch (error) {
@@ -706,7 +698,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
       // A lost response is resolved only by queried queue rows, never replay.
       setInputAction(key, { operation: "retry", error: requestError(error) });
     } finally {
-      deletionBusy.current = false;
+      inputActionsBusy.current.delete(key);
     }
     await refreshAfterEffect();
   }
@@ -714,34 +706,38 @@ export function useChatContainer(props: ChatInput): ChatProps {
     const current = currentFailedInput(value);
     if (
       !current ||
-      deletionBusy.current ||
       product.access !== "authorized" ||
       product.stale ||
       reader.read !== "ready"
     ) {
       return;
     }
-    deletionBusy.current = true;
     const snapshotId = region.header.source?.snapshotId;
     const key = inputKey(current);
+    if (inputActionsBusy.current.has(key)) {
+      return;
+    }
+    inputActionsBusy.current.add(key);
     setInputAction(key, { operation: "delete" });
     try {
-      await deleteMutation.mutateAsync({
-        source: {
-          agentId: agent.id,
-          conversationId: current.conversationId,
-          snapshotId: region.header.source?.snapshotId,
-        },
+      const result = await closeAttempt.mutateAsync({
+        agentId: agent.id,
+        conversationId: current.conversationId,
+        snapshotId: current.snapshotId,
         requestId: current.requestId,
+        operationId: current.id,
       });
-      reader.removeInput(current.id, current.conversationId, snapshotId);
+      if (!inputAttemptClosed(result.disposition)) {
+        throw new Error("Chat input is still active");
+      }
+      reader.settleInput(current.id, current.conversationId, snapshotId);
       setInputAction(key, void 0);
     } catch (error) {
       // Leave queried queue state authoritative. Repeating an explicit Delete
       // is idempotent; polling never repeats the mutation.
       setInputAction(key, { operation: "delete", error: requestError(error) });
     } finally {
-      deletionBusy.current = false;
+      inputActionsBusy.current.delete(key);
     }
     await refreshAfterEffect();
   }
@@ -876,7 +872,9 @@ export function useChatContainer(props: ChatInput): ChatProps {
       ? region.stop
       : void 0;
   const conversation: ConversationControls = {
-    submissions,
+    submissions: outbox.submissions,
+    onRetrySubmission: retrySubmission,
+    onRemoveSubmission: outbox.remove,
     region,
     read: reader.read,
     readingOlder: reader.readingOlder,
@@ -912,7 +910,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     inputRetryDisabled: !canSend,
     onRetryInput: (value) => {
       const current = currentFailedInput(value);
-      if (current && !deletionBusy.current && canSend) {
+      if (current && canSend) {
         void retryInput(current);
       }
     },
@@ -1048,7 +1046,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
     recentRecords: recentReader.region,
     recentRead: recentReader.read,
     onReadRecent: recentReader.refresh,
-    input: enqueuePending ? "" : input,
+    input,
     files: {
       selected: files,
       failedNames: stagingFiles
@@ -1057,8 +1055,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
             .filter((_, index) => !fileDraft.uploadIds[index])
             .map((file) => file.name),
       uploadProgress: uploadProgress ?? void 0,
-      selecting:
-        writable && !unsettled && !stagingFiles && !sendMutation.isPending,
+      selecting: writable && !stagingFiles,
       error:
         fileError?.key === fileKey ||
         (files.length > 0 && fileError?.key === fileDraft.key)
@@ -1068,7 +1065,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
             ? "upload"
             : null,
       openPicker: () => {
-        if (!writable || inputBusy.current || unsettled) {
+        if (!writable || fileBusy.current) {
           return false;
         }
         if (!uploadAvailable) {
@@ -1082,7 +1079,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
         void stageFiles(selected);
       },
       remove: (index) => {
-        if (inputBusy.current || unsettled) {
+        if (fileBusy.current) {
           return;
         }
         setFileDraft({
@@ -1095,18 +1092,7 @@ export function useChatContainer(props: ChatInput): ChatProps {
         setFileError(null);
       },
     },
-    onSetAside: unsettled ? releaseComposer : void 0,
-    enqueuePending,
-    inputError:
-      inputError?.agentId === agent.id &&
-      (inputError.conversationId === region.header.conversationId ||
-        !inputError.conversationId) &&
-      !region.inputs?.some((item) => item.requestId === inputError.requestId) &&
-      !messageReader.region.messages.some(
-        (message) => message.sourceInputRequestId === inputError.requestId,
-      )
-        ? requestErrorLabel(copy, inputError.error)
-        : void 0,
+
     activity: reader.read === "error" ? "unavailable" : activity,
     thinking: chatThinking({
       computer,
@@ -1124,13 +1110,11 @@ export function useChatContainer(props: ChatInput): ChatProps {
     stopDisabled: stopAttempts.current.has(stopTarget),
     sendable:
       canSend &&
-      !unsettled &&
       !stagingFiles &&
       (!files.length || fileDraft.uploadIds.every((id) => id !== null)) &&
-      !sendMutation.isPending &&
       Boolean(input.trim()),
     status: presentation.label,
-    statusLoading: presentation.refreshing || unsettled != null,
+    statusLoading: presentation.refreshing,
     statusWorking: presentation.working,
     activityError: presentation.issue
       ? {
@@ -1174,8 +1158,8 @@ export function useChatContainer(props: ChatInput): ChatProps {
       }
     },
     onInput: (value) => {
+      draftGeneration.current++;
       setInput(value);
-      setInputError(void 0);
     },
     onSend: () => {
       void send();

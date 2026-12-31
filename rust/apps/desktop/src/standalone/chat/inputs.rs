@@ -12,6 +12,112 @@ use chapchoo_persistence::{
 use chapchoo_service::{AcceptanceTime, ConversationInputAcceptance, ConversationInputOwnership};
 use serde::{Deserialize, Serialize};
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::standalone) struct AttemptKey {
+    agent_id: String,
+    conversation_id: Option<String>,
+    request_id: String,
+    snapshot_id: Option<String>,
+    operation_id: Option<String>,
+}
+
+impl AttemptKey {
+    fn key(&self) -> chapchoo_persistence::IndependentInputKey<'_> {
+        chapchoo_persistence::IndependentInputKey {
+            agent_id: &self.agent_id,
+            conversation_id: self.conversation_id.as_deref(),
+            request_id: &self.request_id,
+        }
+    }
+
+    fn target(&self) -> DesktopResult<ConversationTarget> {
+        self.snapshot_id
+            .as_ref()
+            .map_or(Ok(ConversationTarget::NotStarted), |snapshot| {
+                SnapshotId::parse(snapshot.clone())
+                    .map(ConversationTarget::Snapshot)
+                    .map_err(|_| DesktopError::InvalidInput)
+            })
+    }
+
+    pub(in crate::standalone) fn retry_parent(
+        self,
+        agent_id: &str,
+    ) -> DesktopResult<chapchoo_persistence::IndependentInputParent> {
+        if self.agent_id != agent_id {
+            return Err(DesktopError::InvalidInput);
+        }
+        let target = self.target()?;
+        Ok(chapchoo_persistence::IndependentInputParent {
+            conversation_id: self.conversation_id,
+            request_id: self.request_id,
+            operation_id: self.operation_id,
+            target,
+        })
+    }
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::standalone) struct AttemptStatus {
+    acceptance: Option<InputReceipt>,
+    disposition: i32,
+    replacement: Option<InputReceipt>,
+}
+
+pub(in crate::standalone) async fn chat_read_attempt(
+    host: &Host,
+    key: AttemptKey,
+) -> DesktopResult<AttemptStatus> {
+    use chapchoo_persistence::ConversationAttemptDisposition as State;
+    use chapchoo_protocol::conversations::InputAttemptDisposition as Wire;
+    let value = host
+        .input
+        .independent_status((&host.owner).into(), &key.key(), None, now()?)
+        .await?;
+    Ok(
+        value.map_or_else(AttemptStatus::default, |status| AttemptStatus {
+            acceptance: status.acceptance.map(|value| {
+                InputReceipt::from(ConversationInputAcceptance {
+                    id: value.id,
+                    conversation_id: value.conversation_id,
+                    request_id: value.request_id,
+                    target: value.target,
+                    accepted_at: value.accepted_at,
+                    expires_at: status.expires_at,
+                    lineage_id: status.lineage_id,
+                })
+            }),
+            disposition: match status.disposition {
+                State::Sending => Wire::Sending,
+                State::Failed(_) => Wire::Failed,
+                State::Closed => Wire::Closed,
+                State::Delivered => Wire::Delivered,
+            } as i32,
+            replacement: status
+                .replacement
+                .map(|value| InputReference::from(value).receipt),
+        }),
+    )
+}
+
+pub(in crate::standalone) async fn chat_close_attempt(
+    host: &Host,
+    key: AttemptKey,
+) -> DesktopResult<AttemptStatus> {
+    host.input
+        .close_independent(
+            (&host.owner).into(),
+            &key.key(),
+            key.operation_id.as_deref(),
+            &key.target()?,
+            now()?,
+        )
+        .await?;
+    chat_read_attempt(host, key).await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::standalone) struct InputScope {
@@ -62,6 +168,9 @@ pub(in crate::standalone) struct InputReceipt {
     id: String,
     conversation_id: String,
     request_id: String,
+    accepted_at: Option<Decimal>,
+    expires_at: Option<Decimal>,
+    lineage_id: Option<String>,
 }
 
 impl From<ConversationInputAcceptance> for InputReceipt {
@@ -70,6 +179,9 @@ impl From<ConversationInputAcceptance> for InputReceipt {
             id: value.id,
             conversation_id: value.conversation_id,
             request_id: value.request_id,
+            accepted_at: Some(Decimal(value.accepted_at)),
+            expires_at: value.expires_at.map(Decimal),
+            lineage_id: value.lineage_id,
         }
     }
 }
@@ -79,6 +191,7 @@ impl From<ConversationInputAcceptance> for InputReceipt {
 struct InputReference {
     receipt: InputReceipt,
     accepted_at: Decimal,
+    target: RetainedInputTarget,
 }
 
 impl From<ConversationInputReference> for InputReference {
@@ -88,8 +201,40 @@ impl From<ConversationInputReference> for InputReference {
                 id: value.id,
                 conversation_id: value.conversation_id,
                 request_id: value.request_id,
+                accepted_at: Some(Decimal(value.accepted_at)),
+                expires_at: None,
+                lineage_id: None,
             },
             accepted_at: Decimal(value.accepted_at),
+            target: RetainedInputTarget {
+                snapshot_id: value
+                    .target
+                    .snapshot()
+                    .map(|snapshot| snapshot.as_str().to_owned()),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RetainedInputTarget {
+    snapshot_id: Option<String>,
+}
+
+impl InputReference {
+    fn retained(value: chapchoo_persistence::RetainedConversationInput) -> RetainedInput {
+        let mut reference = Self::from(value.reference);
+        reference.receipt.expires_at = value.expires_at.map(Decimal);
+        reference.receipt.lineage_id = value.lineage_id;
+        RetainedInput {
+            reference,
+            total_bytes: Decimal(value.bytes),
+            attachments: value
+                .attachments
+                .into_iter()
+                .map(Attachment::from)
+                .collect(),
         }
     }
 }
@@ -133,19 +278,8 @@ pub(in crate::standalone) async fn chat_inputs(
         .closed_inputs(&host.owner, &scope, &known, time)
         .await?;
     Ok(InputPage {
-        inputs: inputs
-            .into_iter()
-            .map(|value| RetainedInput {
-                reference: value.reference.into(),
-                total_bytes: Decimal(value.bytes),
-                attachments: value
-                    .attachments
-                    .into_iter()
-                    .map(Attachment::from)
-                    .collect(),
-            })
-            .collect(),
-        latest: latest.map(|value| value.reference.into()),
+        inputs: inputs.into_iter().map(InputReference::retained).collect(),
+        latest: latest.map(|value| InputReference::retained(value).reference),
         closed_inputs,
     })
 }
@@ -243,6 +377,9 @@ pub(in crate::standalone) async fn chat_input_acceptance(
             id,
             conversation_id,
             request_id,
+            accepted_at: None,
+            expires_at: None,
+            lineage_id: None,
         }))
 }
 
@@ -305,7 +442,21 @@ pub(in crate::standalone) async fn chat_input_status(
     let needs_execution = !status.failed
         && status.delivery.is_none()
         && !matches!(preparation, Some(SetupPreparation::Failed { .. }))
-        && !host.has_execution(&scope.agent_id).await;
+        && !host.has_execution(&scope.agent_id).await
+        && host
+            .input
+            .independent_status(
+                (&host.owner).into(),
+                &chapchoo_persistence::IndependentInputKey {
+                    agent_id: &scope.agent_id,
+                    conversation_id: Some(&scope.conversation_id),
+                    request_id: &request_id,
+                },
+                None,
+                now()?,
+            )
+            .await?
+            .is_none();
     use ConversationInputDelivery::{Known, PossibleForwarding};
     use ConversationInputOutcome::{Failed, Inserted, Steered};
     let may_have_been_delivered =

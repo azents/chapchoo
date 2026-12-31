@@ -63,11 +63,9 @@ export function useComposerVoice(
   voice: ChatProps["voice"],
   input: string,
   files: readonly File[],
-  enqueuePending: boolean,
 ): ChatProps["voice"] {
   const blocked =
-    voice?.phase === "idle" &&
-    (Boolean(input.trim()) || files.length > 0 || enqueuePending);
+    voice?.phase === "idle" && (Boolean(input.trim()) || files.length > 0);
   useLayoutEffect(() => {
     if (blocked && voice?.error) voice.dismissError();
   }, [blocked, voice]);

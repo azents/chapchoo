@@ -435,6 +435,8 @@ message RetainedInput {
   reserved 3;
   reserved "deleted";
   repeated MessageAttachment attachments = 4;
+  // A versioned retained request is sending until a failure is recorded.
+  InputAttemptFailure failure = 5;
 }
 message OwnerDeleteInput { OwnerInputScope scope = 1; string request_id = 2; }
 message OwnerRetryInput {

@@ -360,9 +360,10 @@ final class IOSPush {
       let (_, snapshot, _) = try await active.notificationTarget(message)
       try Task.checkCancellation()
       guard replyConnection?.connection === active.connection,
-        let attempt = try pending.claimForDelivery()
+        let attempt = try pending.claimForDelivery(
+          snapshotID: snapshot.capture.hasSnapshotID ? snapshot.capture.snapshotID : nil)
       else { return }
-      _ = try await active.send(attempt.draft, snapshot: snapshot)
+      _ = try await active.sendSavedReply(attempt.draft, snapshot: snapshot)
       try attempt.remove()
     } catch {
       self.error = String(localized: "Check the saved reply before sending it again.")

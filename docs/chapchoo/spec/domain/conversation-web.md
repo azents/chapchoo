@@ -202,15 +202,12 @@ The client never resends the message automatically.
 
 The [native iOS Client](ios-delivery.md) uses the same owner-scoped transcript
 reads and delivery receipts. Catch-up keeps the server's finite head separate
-from the last fully received receipt. The composer keeps an unconfirmed
-submission available for result lookup while the user can set it aside and
-edit a new draft. The [iOS outbox](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/ChatOutbox.swift)
-keeps the body visible in a dimmed bubble from Send until a matching user
-message or failure arrives. VoiceOver announces queued status. Failed inputs
-offer removal and eligible retries through the server. A native original
-viewer opens a temporary copy under the
-currently authorized Agent and conversation. Returns to the foreground
-refresh the selected Agent's live state and available controls.
+from the last fully received receipt. The [iOS outbox](../../../../swift/apps/chapchoo-ios/Sources/Features/Chat/ChatOutbox.swift)
+keeps each submitted body in its own dimmed bubble until an exact receipt or
+failure arrives. VoiceOver announces queued status. A native original viewer
+opens a temporary copy under the currently authorized Agent and conversation.
+Returning to the foreground refreshes the selected Agent's live state and
+available controls.
 
 ## Conversation Work summary
 
@@ -600,55 +597,37 @@ updates without generic content. Their JSON is displayed opaquely with exact
 int64 values; clearing one field does not clear or substitute the other.
 Text plans render their own typed text rather than assuming generic content.
 
-Send uploads exact UTF-8 pieces through the generated owner client. Acceptance,
-preparation, possible forwarding, known failure and missing evidence remain
-different pending observations. Queue acceptance clears only an unchanged
-submitted draft. An upload failure or definitive enqueue rejection returns
-the draft to the composer with an adjacent error notice. A lost response
-keeps the outgoing bubble visible. Clients check for acceptance by request ID
-without automatically resending the message. **Set aside** in Activity releases
-the composer when no receipt arrives. The original bubble and request identity
-remain available for reconciliation with a later server read.
-Original input text survives until actual Inserted/Steered
-pickup commits the ordinary user message and removes the queue item, or explicit
-deletion removes a failed item. Native history is not fabricated from queue rows.
-Steering does not manufacture a native message ID.
-An operational consumer error or lost ownership after a possible-native grant
-is an actionable failed queue item; it is not proof of physical non-delivery.
-Safe pre-attempt readiness loss remains waiting rather than a failure.
-A valid late native
-success may still replace that retained item with its normal receipt.
-Readers send at most 25 exact known-input IDs per continuation, rotating cached
-IDs. A source-qualified absence removes that exact cached bubble;
-page omission alone does not. Each read owner serializes reads, and applies
-closures only to its admitted conversation/source without a permanent closure
-ledger.
+Send freezes the current text, complete file selection, target and fresh
+Request ID, then detaches that draft from the editor. Web keeps pre-admission
+recovery in origin-scoped storage under the authenticated account, workspace
+and Agent. Mac encrypts this payload and its files with an app Keychain key
+before writing recovery data to its private web view storage. A reconnect or reopened Chat checks the exact
+request by read. The client observes a lost response for up to 30 seconds
+from Send. An authenticated acceptance hands the payload and deadline to
+the [server outbox](conversation-storage.md). A local failure retains its
+text and selected files for intentional recovery.
 
-Stopped, starting, restoring and matching loading-source states do not disable
-ordinary composition or substitute a queue-specific placeholder. Send retains
-the normal Agent/message hint, editor behavior and acceptance-only draft clear.
-The composer stays editable when conversation reads or Computer observations
-fail and when Codex authentication is absent. The server verifies account,
-private ownership, Team, deletion and exact conversation/source on submission.
-If the initial activity read fails, the server-rendered Chat reads only the
-persisted input target. This path neither reads native Work nor grants native
-authority and does not guess an input target when its own read fails.
-The browser does not silently retarget a draft to a conversation different from
-the displayed transcript. Queue admission is not native progress. Native
-answers and current-work Stop retain their own running/connected exact-target
-admission; writable composition does not enable those effects. Cloud-only
-automatic Start remains server-owned, not a browser poll or extra Send.
+The composer remains available for another valid Send while an earlier
+operation is pending or failed. A verified route, the eligible Cloud wake
+path and the current form govern Send availability. The server verifies
+account, private ownership, Team, deletion and exact conversation/source
+authority on submission. The browser preserves the conversation displayed
+in the transcript. Answers and Stop require their own exact live authority.
 
-Confirmed failed outgoing inputs expose intentional retry and deletion actions.
-Retry calls the atomic server delete-then-requeue contract with a new Request ID.
-It does not create a browser-local substitute row or automatically retry a failed
-request. Delete physically removes the failed outgoing item and its dependent
-records, without requiring a running Computer. Query invalidation and the next
-server queue read reconcile both actions. Successful acknowledgement removes the
-source-qualified cached item, including outside the current page. The reader
-discards responses from its pre-mutation snapshot and immediately queries again,
-so an earlier in-flight read cannot restore that item. It retains no bodyless
-deleted IDs, deletion-result verification mode or deleted-item log.
+Each failed bubble offers Send Again and Remove. Send Again creates a
+fresh Request ID with the original attempt as its parent. An exact
+versioned retry replaces the retained failure atomically and preserves the
+bubble lineage. Remove closes the exact failed attempt. An offline removal
+of an unadmitted local draft retains its scoped intent until reconnection.
+The client uses reads to reconcile a lost response. The server authorizes
+every late success using the original grant and records each distinct
+committed message by its own receipt identity.
+
+Readers send at most 25 exact known-input IDs per continuation, rotating
+cached IDs. Page omission leaves still-unresolved bubbles available for
+reconciliation. Source-qualified closure, the current attempt and committed
+receipts control removal from the view. A read issued before a completed
+mutation cannot restore the superseded attempt.
 
 Permission/form requests render inline. Original choices, their descriptions,
 schema/field titles and supported adjacent constraints remain inspectable.

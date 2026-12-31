@@ -1,3 +1,4 @@
+import type { InputAttemptDisposition } from "@chapchoo/rpc-client/wire/conversations";
 import type {
   HarnessSupplyChoice,
   SavedHarnessSupply,
@@ -41,6 +42,7 @@ import type {
   ConversationAnswer,
   ConversationHeader,
   ConversationRegion,
+  InputAttemptKey,
   InputReceipt,
   InputHistoryAnchor,
 } from "@chapchoo/web-core/conversation-types";
@@ -49,6 +51,29 @@ declare global {
   interface Window {
     __TAURI_INTERNALS__: { unregisterCallback(id: number): void };
   }
+}
+
+let outboxKey: Promise<CryptoKey> | undefined;
+
+export function desktopOutboxKey(): Promise<CryptoKey> {
+  outboxKey ??= invoke<number[]>("desktop_chat_outbox_key")
+    .then(async (value) => {
+      const bytes = new Uint8Array(value);
+      value.fill(0);
+      try {
+        return await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, [
+          "encrypt",
+          "decrypt",
+        ]);
+      } finally {
+        bytes.fill(0);
+      }
+    })
+    .catch((error: unknown) => {
+      outboxKey = undefined;
+      throw error;
+    });
+  return outboxKey;
 }
 
 type Native = NonNullable<ConversationHeader["native"]>;
@@ -337,7 +362,19 @@ const recordReader: ProjectionRecordReader = {
   },
 };
 
-type NativeInputReference = { receipt: InputReceipt; acceptedAt: string };
+type NativeInputReceipt = Omit<InputReceipt, "acceptedAt" | "expiresAt"> & {
+  acceptedAt: string | null;
+  expiresAt: string | null;
+};
+type NativeInputReference = {
+  receipt: NativeInputReceipt;
+  acceptedAt: string;
+  target?: { snapshotId?: string };
+};
+type NativeAttemptStatus = {
+  disposition: InputAttemptDisposition;
+  acceptance: NativeInputReceipt | null;
+};
 type NativeInput = {
   reference: NativeInputReference;
   totalBytes: string;
@@ -347,8 +384,49 @@ type NativeInput = {
 function inputReference({
   receipt,
   acceptedAt,
-}: NativeInputReference): InputReceipt & { acceptedAt: bigint } {
-  return { ...receipt, acceptedAt: conversationReadInteger.parse(acceptedAt) };
+  target,
+}: NativeInputReference): InputReceipt & {
+  acceptedAt: bigint;
+  target?: { snapshotId?: string };
+} {
+  return {
+    ...nativeInputReceipt(receipt),
+    acceptedAt: conversationReadInteger.parse(acceptedAt),
+    target,
+  };
+}
+
+function nativeInputReceipt(value: NativeInputReceipt): InputReceipt {
+  return {
+    ...value,
+    acceptedAt: value.acceptedAt
+      ? conversationReadInteger.parse(value.acceptedAt)
+      : undefined,
+    expiresAt: value.expiresAt
+      ? conversationReadInteger.parse(value.expiresAt)
+      : undefined,
+  };
+}
+
+type DesktopInputAttempt = {
+  disposition: InputAttemptDisposition;
+  acceptance?: InputReceipt;
+};
+
+async function nativeAttempt(
+  operation: "chat_read_attempt" | "chat_close_attempt",
+  key: InputAttemptKey,
+): Promise<{
+  disposition: InputAttemptDisposition;
+  acceptance?: InputReceipt;
+}> {
+  const result = await invoke<NativeAttemptStatus>(operation, { key });
+  return {
+    disposition: result.disposition,
+    acceptance: result.acceptance
+      ? nativeInputReceipt(result.acceptance)
+      : undefined,
+  };
 }
 
 const projectionReader: ConversationProjectionReader = {
@@ -429,8 +507,10 @@ interface SendDraft {
   conversationId?: string;
   snapshot?: string;
   requestId: string;
+  expiresAt?: number;
   text: string;
   uploadIds?: string[];
+  retryParent?: InputAttemptKey;
 }
 
 type SendResult =
@@ -535,8 +615,23 @@ export const desktopChat = {
     readProjectedRegion(projectionReader, input, "activity"),
   history: (input: ConversationReadInput): Promise<ConversationRegion> =>
     readProjectedRegion(projectionReader, input, "history"),
-  send: (draft: SendDraft): Promise<SendResult> =>
-    invoke("chat_send", { draft }),
+  send: async (
+    draft: SendDraft,
+    requireLive?: () => void,
+  ): Promise<SendResult> => {
+    requireLive?.();
+    const result = await invoke<
+      | { type: "accepted"; receipt: NativeInputReceipt }
+      | { type: "rejected"; error: string }
+    >("chat_send", { draft: { ...draft, independent: true } });
+    return result.type === "accepted"
+      ? { type: "accepted", receipt: nativeInputReceipt(result.receipt) }
+      : result;
+  },
+  readAttempt: (key: InputAttemptKey): Promise<DesktopInputAttempt> =>
+    nativeAttempt("chat_read_attempt", key),
+  closeAttempt: (key: InputAttemptKey): Promise<DesktopInputAttempt> =>
+    nativeAttempt("chat_close_attempt", key),
   retry: (draft: RetryDraft): Promise<InputReceipt> =>
     invoke("chat_retry_input", { draft }),
   delete: (

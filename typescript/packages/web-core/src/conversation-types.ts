@@ -263,6 +263,9 @@ export interface RetainedInputView {
   requestId: string;
   conversationId: string;
   acceptedAt: bigint;
+  expiresAt?: bigint;
+  lineageId?: string;
+  snapshotId?: string;
   text?: string;
   attachments?: { id: string; displayName: string; hasSavedPreview: boolean }[];
   observation: InputObservation;
@@ -286,6 +289,17 @@ export interface InputReceipt {
   requestId: string;
   conversationId: string;
   id: string;
+  acceptedAt?: bigint;
+  expiresAt?: bigint;
+  lineageId?: string;
+}
+
+export interface InputAttemptKey {
+  agentId: string;
+  conversationId?: string;
+  requestId: string;
+  snapshotId?: string;
+  operationId?: string;
 }
 export type InputObservation =
   "accepted" | "preparing" | "inserted" | "steered" | "failed";

@@ -251,8 +251,12 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             return [...header, ...frame];
           });
         }
-        case "submit_input": {
-          const request = Chat.OwnerInputPiece.decode(Uint8Array.from(payload));
+        case "submit_independent_input": {
+          const operation = Chat.OwnerIndependentInputPiece.decode(
+            Uint8Array.from(payload),
+          );
+          const request = operation.piece;
+          if (!request) throw new Error("Missing input piece");
           expect(request.agentId).toBe(agentId);
           expect(request.conversationId).toBe(conversationId);
           expect(request.target).toEqual({
@@ -334,6 +338,10 @@ test("keeps remote Chat and Send receipts scoped when two accounts have identica
             },
           ): Promise<unknown> {
             switch (command) {
+              case "desktop_chat_outbox_key":
+                return Promise.resolve(
+                  Array.from({ length: 32 }, (_, index) => index),
+                );
               case "plugin:event|listen":
               case "plugin:event|unlisten":
                 return Promise.resolve(1);
@@ -803,6 +811,10 @@ test("offers This Mac in the shared wizard and creates a server Agent only on sa
         value: {
           invoke(command: string, args: Args): Promise<unknown> {
             switch (command) {
+              case "desktop_chat_outbox_key":
+                return Promise.resolve(
+                  Array.from({ length: 32 }, (_, index) => index),
+                );
               case "plugin:event|listen":
               case "plugin:event|unlisten":
                 return Promise.resolve(1);

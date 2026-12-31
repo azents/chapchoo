@@ -433,8 +433,12 @@ pub(super) struct MessageDraft {
     request_id: String,
     snapshot: Option<String>,
     text: String,
+    expires_at: Option<i64>,
     #[serde(default)]
     upload_ids: Vec<String>,
+    #[serde(default)]
+    independent: bool,
+    retry_parent: Option<super::chat::inputs::AttemptKey>,
 }
 pub(super) async fn submit_text(
     host: &Host,
@@ -444,6 +448,21 @@ pub(super) async fn submit_text(
     if !upload_ids.is_empty() && host.attachments.is_none() {
         return Err(DesktopError::InputNotAdmitted);
     }
+    let independent = draft.independent;
+    let expires_at = draft.expires_at;
+    let check_expiry = || -> DesktopResult<()> {
+        if let Some(expires_at) = expires_at
+            && chapchoo_service::AcceptanceTime::System.now()? >= expires_at
+        {
+            return Err(DesktopError::InputNotAdmitted);
+        }
+        Ok(())
+    };
+    check_expiry()?;
+    let parent = draft
+        .retry_parent
+        .map(|key| key.retry_parent(&draft.agent_id))
+        .transpose()?;
     let draft = AcceptConversationInput {
         agent_id: draft.agent_id,
         conversation_id: draft.conversation_id,
@@ -462,19 +481,32 @@ pub(super) async fn submit_text(
             DesktopError::Unavailable => DesktopError::InputNotAdmitted,
             _ => error,
         })?;
-    host.input
-        .accept_local_with_uploads(
-            host.owner.clone(),
-            draft,
-            upload_ids,
-            AcceptanceTime::System,
-        )
-        .await
-        .map_err(|error| match error.reason() {
-            chapchoo_service::DomainReason::PermissionDenied
-            | chapchoo_service::DomainReason::CapacityExhausted => DesktopError::InputNotAdmitted,
-            _ => DesktopError::from(error),
-        })
+    check_expiry()?;
+    let result = if independent {
+        host.input
+            .accept_independent(
+                chapchoo_service::InputSubmitter::Local(host.owner.clone()),
+                draft,
+                upload_ids,
+                parent,
+                AcceptanceTime::System,
+            )
+            .await
+    } else {
+        host.input
+            .accept_local_with_uploads(
+                host.owner.clone(),
+                draft,
+                upload_ids,
+                AcceptanceTime::System,
+            )
+            .await
+    };
+    result.map_err(|error| match error.reason() {
+        chapchoo_service::DomainReason::PermissionDenied
+        | chapchoo_service::DomainReason::CapacityExhausted => DesktopError::InputNotAdmitted,
+        _ => DesktopError::from(error),
+    })
 }
 
 #[derive(Deserialize, Serialize)]

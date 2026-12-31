@@ -105,6 +105,7 @@ struct ChatUpload: Identifiable, Sendable {
   let id = UUID()
   var info: AttachmentInfo
   var phase: Phase = .waiting
+  var pinned: StoredChatFile?
 
   var receipt: ChatUploadReceipt? {
     if case .ready(let receipt) = phase { return receipt }

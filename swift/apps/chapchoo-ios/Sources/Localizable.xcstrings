@@ -3564,28 +3564,6 @@
         }
       }
     },
-    "Check Message Delivery" : {
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "메시지 전송 확인"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "メッセージの配信を確認"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vérifier l’envoi du message"
-          }
-        }
-      }
-    },
     "Check Sign-In" : {
       "localizations" : {
         "ko" : {
@@ -5364,28 +5342,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Modifier le profil"
-          }
-        }
-      }
-    },
-    "Edit the draft to send a new message." : {
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "새 메시지를 보내려면 초안을 수정하세요."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新しいメッセージを送るには下書きを編集してください。"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Modifiez le brouillon pour envoyer un nouveau message."
           }
         }
       }
@@ -8642,28 +8598,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Serveurs"
-          }
-        }
-      }
-    },
-    "Set Aside" : {
-      "localizations" : {
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "보류"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保留"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mettre de côté"
           }
         }
       }

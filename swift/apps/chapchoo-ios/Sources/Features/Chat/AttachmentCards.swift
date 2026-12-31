@@ -108,7 +108,6 @@ struct DraftAttachments: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel("Remove \(upload.info.name)")
-          .disabled(model.working || model.unconfirmed != nil)
         }
       }
     }

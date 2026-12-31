@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import GRPCCore
 import Testing
 
 @testable import Chapchoo
@@ -115,7 +116,7 @@ private func checkAttachedAdmission(_ active: ActiveClient, agent: ClientAgent) 
       frame.part = .complete(.init())
       try await writer.write(frame)
     }
-    var input = Chapchoo_Conversations_OwnerAttachedInputPiece()
+    var input = Chapchoo_Conversations_OwnerIndependentInputPiece()
     input.uploadIds = [receipt.uploadID]
     input.piece.agentID = agent.id
     input.piece.conversationID = receipt.conversationID
@@ -123,9 +124,20 @@ private func checkAttachedAdmission(_ active: ActiveClient, agent: ClientAgent) 
     input.piece.target.target = .notStarted(.init())
     input.piece.content = Data("a".utf8)
     input.piece.totalBytes = 2
+    let chats = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
+    var legacy = Chapchoo_Conversations_OwnerAttachedInputPiece()
+    legacy.piece = input.piece
+    legacy.uploadIds = input.uploadIds
+    do {
+      _ = try await chats.submitAttachedInput(
+        legacy, metadata: headers, options: VerifiedConnection.deadline)
+      Issue.record("Legacy Chat submission reached the live paired writer")
+    } catch let error as RPCError {
+      #expect(error.code == .failedPrecondition)
+    }
     let progress: Chapchoo_Conversations_OwnerInputProgress =
-      try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
-      .submitAttachedInput(input, metadata: headers, options: VerifiedConnection.deadline)
+      try await chats.submitIndependentInput(
+        input, metadata: headers, options: VerifiedConnection.deadline)
     #expect(progress.uploading.nextOffset == 1)
   }
 }

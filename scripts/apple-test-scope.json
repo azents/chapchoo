@@ -70,9 +70,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/ChatReadTests.swift": {
-    "tests": 27,
-    "lines": 522,
-    "reason": "The iOS app owns VerifiedNotification, ClientFailure and the message page reader. Exercise notification opening through those app types and the main actor."
+    "tests": 30,
+    "lines": 620,
+    "reason": "The iOS app owns notification routing and Chat state on the main actor. Exercise verified message opening, protected notification replies, and generated RPC acceptances into the native outbox."
   },
   "swift/apps/chapchoo-ios/Tests/ChatUploadTests.swift": {
     "tests": 10,
@@ -86,8 +86,8 @@
   },
   "swift/apps/chapchoo-ios/Tests/MacPairingTests.swift": {
     "tests": 3,
-    "lines": 124,
-    "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
+    "lines": 136,
+    "reason": "The paired iOS Client enters a disposable Mac relay connection with its native registration and generated Swift transport. The test verifies rejection of the old writer before a versioned attached input piece."
   },
   "swift/apps/chapchoo-ios/Tests/MarkdownTests.swift": {
     "tests": 5,
@@ -111,8 +111,8 @@
   },
   "swift/apps/chapchoo-ios/UITests/ConnectedChatTests.swift": {
     "tests": 1,
-    "lines": 1099,
-    "reason": "XCTest checks the iOS status button frame after its resize animation and the history anchor after drawer dismissal."
+    "lines": 1105,
+    "reason": "XCTest checks the iOS status and transcript geometry, history navigation, and connected Chat recovery using the versioned owner RPC fixture."
   },
   "swift/apps/chapchoo-ios/UITests/ServerEntryTests.swift": {
     "tests": 2,

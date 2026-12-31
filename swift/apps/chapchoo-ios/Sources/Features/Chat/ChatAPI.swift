@@ -21,6 +21,7 @@ struct ChatMessage: Codable, Hashable, Identifiable, Sendable {
   let body: String
   let attachments: [ChatAttachment]
   let inputRequestID: String?
+  var inputOperationID: String?
   var voiceCaption: Bool? = nil
 }
 
@@ -101,6 +102,7 @@ struct MessagePageReader: Sendable {
         id: metadata.id, order: metadata.receiptOrder, fromUser: metadata.role == .user,
         body: text, attachments: metadata.attachments.map(ChatAttachment.init),
         inputRequestID: metadata.hasSourceInputRequestID ? metadata.sourceInputRequestID : nil,
+        inputOperationID: metadata.hasSourceInputID ? metadata.sourceInputID : nil,
         voiceCaption: metadata.voiceCaption ? true : nil
       ))
     body = Data()
@@ -135,15 +137,39 @@ struct ChatSnapshot: Sendable {
   }
 }
 
-enum InputResultFailure: Error {
-  case notYetConfirmed
+struct InputAttemptKey: Codable, Sendable {
+  let conversationID: String?
+  let requestID: String
+  let snapshotID: String?
+  var operationID: String?
+
+  var target: Chapchoo_Conversations_InputTarget {
+    var value = Chapchoo_Conversations_InputTarget()
+    value.target = snapshotID.map { .snapshotID($0) } ?? .notStarted(.init())
+    return value
+  }
+
+  func wire(_ agentID: String) -> Chapchoo_Conversations_OwnerInputAttemptKey {
+    var value = Chapchoo_Conversations_OwnerInputAttemptKey()
+    value.agentID = agentID
+    if let conversationID { value.conversationID = conversationID }
+    value.requestID = requestID
+    return value
+  }
 }
 
-struct PreparedInput: Sendable {
+struct PreparedInput: Codable, Sendable {
   let requestID: String
   let conversationID: String?
   let text: String
-  let uploads: [String]
+  var uploads: [String]
+  var snapshotID: String?
+  var parent: InputAttemptKey?
+  var expiresAt = Date().addingTimeInterval(30)
+
+  var key: InputAttemptKey {
+    InputAttemptKey(conversationID: conversationID, requestID: requestID, snapshotID: snapshotID)
+  }
 
   static func acceptsText(_ text: String) -> Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -203,81 +229,112 @@ extension ActiveClient {
     }
   }
 
-  func send(_ draft: PreparedInput, snapshot: ChatSnapshot) async throws
+  func send(_ draft: PreparedInput, agent: ClientAgent) async throws
     -> Chapchoo_Conversations_InputAcceptance
   {
-    guard snapshot.canSend else { throw ClientFailure.unavailable }
-    guard PreparedInput.acceptsText(draft.text) else { throw ClientFailure.invalidResponse }
+    guard PreparedInput.acceptsText(draft.text), Date() < draft.expiresAt else {
+      throw ClientFailure.unavailable
+    }
     let bytes = Data(draft.text.utf8)
     guard let size = UInt32(exactly: bytes.count) else { throw ClientFailure.invalidResponse }
     return try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
-      var piece = Chapchoo_Conversations_OwnerInputPiece()
-      piece.agentID = snapshot.record.agent.id
-      if let conversationID = draft.conversationID { piece.conversationID = conversationID }
-      piece.requestID = draft.requestID
-      piece.target = snapshot.inputTarget
-      piece.totalBytes = size
-      var offset = 0
-      do {
-        repeat {
-          let end = min(offset + 32_768, bytes.count)
-          piece.offset = UInt32(offset)
-          piece.content = bytes.subdata(in: offset..<end)
-          let progress: Chapchoo_Conversations_OwnerInputProgress
-          if draft.uploads.isEmpty {
-            progress = try await api.submitInput(
-              piece, metadata: headers, options: VerifiedConnection.deadline)
-          } else {
-            var attached = Chapchoo_Conversations_OwnerAttachedInputPiece()
-            attached.piece = piece
-            attached.uploadIds = draft.uploads
-            progress = try await api.submitAttachedInput(
-              attached, metadata: headers, options: VerifiedConnection.deadline)
-          }
-          if case .accepted(let receipt) = progress.outcome {
-            guard end == bytes.count, receipt.requestID == draft.requestID else {
-              throw ClientFailure.invalidResponse
-            }
-            return receipt
-          }
-          guard case .uploading = progress.outcome else { throw ClientFailure.invalidResponse }
-          offset = end
-        } while offset < bytes.count
-        throw ClientFailure.invalidResponse
-      } catch let error where uncertainClientResult(error) {
-        return try await self.findInput(draft, agent: snapshot.record.agent)
+      var transfer = Chapchoo_Conversations_OwnerIndependentInputPiece()
+      transfer.piece.agentID = agent.id
+      if let conversationID = draft.conversationID {
+        transfer.piece.conversationID = conversationID
       }
+      transfer.piece.requestID = draft.requestID
+      transfer.piece.target = draft.key.target
+      transfer.piece.totalBytes = size
+      transfer.uploadIds = draft.uploads
+      if let parent = draft.parent {
+        transfer.retryParent = parent.wire(agent.id)
+        transfer.retryParentTarget = parent.target
+        if let operationID = parent.operationID { transfer.retryParentOperationID = operationID }
+      }
+      var offset = 0
+      repeat {
+        try Task.checkCancellation()
+        guard Date() < draft.expiresAt else { throw ClientFailure.unavailable }
+        let end = min(offset + 32_768, bytes.count)
+        transfer.piece.offset = UInt32(offset)
+        transfer.piece.content = bytes.subdata(in: offset..<end)
+        let progress: Chapchoo_Conversations_OwnerInputProgress =
+          try await api
+          .submitIndependentInput(transfer, metadata: headers, options: VerifiedConnection.deadline)
+        switch progress.outcome {
+        case .accepted(let receipt):
+          guard end == bytes.count, receipt.requestID == draft.requestID,
+            receipt.hasLineageID, receipt.hasExpiresAt,
+            draft.conversationID == nil || draft.conversationID == receipt.conversationID
+          else { throw ClientFailure.invalidResponse }
+          return receipt
+        case .uploading(let piece) where piece.nextOffset == end:
+          offset = end
+        default:
+          throw ClientFailure.invalidResponse
+        }
+      } while offset < bytes.count
+      throw ClientFailure.invalidResponse
     }
   }
 
-  func findInput(_ draft: PreparedInput, agent: ClientAgent) async throws
-    -> Chapchoo_Conversations_InputAcceptance
+  func readAttempt(_ key: InputAttemptKey, agent: ClientAgent) async throws
+    -> Chapchoo_Conversations_OwnerInputAttempt
   {
     try await connection.call(credential) { rpc, headers in
+      var query = Chapchoo_Conversations_OwnerInputAttemptRead()
+      query.key = key.wire(agent.id)
+      return try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
+        .readInputAttempt(query, metadata: headers, options: VerifiedConnection.deadline)
+    }
+  }
+
+  func closeAttempt(_ key: InputAttemptKey, agent: ClientAgent) async throws
+    -> Chapchoo_Conversations_OwnerInputAttempt
+  {
+    try await connection.call(credential) { rpc, headers in
+      var request = Chapchoo_Conversations_OwnerInputAttemptClose()
+      request.key = key.wire(agent.id)
+      request.target = key.target
+      if let operationID = key.operationID { request.operationID = operationID }
+      return try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
+        .closeInputAttempt(request, metadata: headers, options: VerifiedConnection.deadline)
+    }
+  }
+
+  func sendSavedReply(_ draft: PreparedInput, snapshot: ChatSnapshot) async throws
+    -> Chapchoo_Conversations_InputAcceptance
+  {
+    guard snapshot.canSend, draft.conversationID == snapshot.capture.conversationID else {
+      throw ClientFailure.unavailable
+    }
+    return try await send(draft, agent: snapshot.record.agent)
+  }
+
+  func savedReplyAcceptance(_ draft: PreparedInput, agent: ClientAgent) async throws
+    -> Chapchoo_Conversations_InputAcceptance?
+  {
+    let status = try await readAttempt(draft.key, agent: agent)
+    if status.hasAcceptance { return status.acceptance }
+    guard let conversationID = draft.conversationID else { throw ClientFailure.invalidResponse }
+    // Replies saved by an older installation retain the legacy scoped receipt.
+    return try await connection.call(credential) { rpc, headers in
       let api = Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
       var query = Chapchoo_Conversations_OwnerInputResultRequest()
       query.agentID = agent.id
+      query.conversationID = conversationID
       query.requestID = draft.requestID
-      if let conversationID = draft.conversationID {
-        query.conversationID = conversationID
-      } else {
-        let current: Chapchoo_Conversations_CurrentCaptureState = try await api.inputTarget(
-          conversationRequest(agent.id), metadata: headers, options: VerifiedConnection.deadline)
-        query.conversationID = current.conversation.conversationID
-      }
-      let status: Chapchoo_Conversations_OwnerInputStatus = try await api.inputResult(
+      let response: Chapchoo_Conversations_OwnerInputStatus = try await api.inputResult(
         query, metadata: headers, options: VerifiedConnection.deadline)
-      guard status.hasAcceptance else { throw InputResultFailure.notYetConfirmed }
-      guard status.acceptance.requestID == draft.requestID
-      else { throw ClientFailure.invalidResponse }
-      return status.acceptance
+      return response.hasAcceptance ? response.acceptance : nil
     }
   }
 
-  func pendingInputs(_ snapshot: ChatSnapshot, cached: [PendingChatInput]) async throws
-    -> PendingPage
-  {
+  func pendingInputs(
+    _ snapshot: ChatSnapshot, cached: [PendingChatInput], known: [String]
+  ) async throws -> PendingPage {
     let scope = inputScope(snapshot)
     guard !scope.conversationID.isEmpty else { return PendingPage() }
     return try await connection.call(credential) { rpc, headers in
@@ -285,25 +342,39 @@ extension ActiveClient {
       var query = Chapchoo_Conversations_OwnerInputsRequest()
       query.scope = scope
       query.limit = 20
-      query.knownIds = Array(
-        cached.filter { $0.receipt.conversationID == scope.conversationID }.map(\.receipt.id)
-          .prefix(25))
+      query.knownIds = Array(known.prefix(25))
       let retained: Chapchoo_Conversations_RetainedInputs = try await api.inputs(
         query, metadata: headers, options: VerifiedConnection.deadline)
-      return try await withThrowingTaskGroup(of: PendingChatInput.self) { group in
+      var closed = Set(retained.closedIds)
+      query.limit = 1
+      for offset in stride(from: 25, to: known.count, by: 25) {
+        try Task.checkCancellation()
+        query.knownIds = Array(known.dropFirst(offset).prefix(25))
+        let next: Chapchoo_Conversations_RetainedInputs = try await api.inputs(
+          query, metadata: headers, options: VerifiedConnection.deadline)
+        closed.formUnion(next.closedIds)
+      }
+      return try await withThrowingTaskGroup(of: PendingChatInput?.self) { group in
         for input in retained.inputs {
           guard input.hasAcceptance, !input.acceptance.requestID.isEmpty,
             !input.acceptance.id.isEmpty, input.acceptance.conversationID == scope.conversationID
           else { throw ClientFailure.invalidResponse }
           group.addTask {
-            var result = Chapchoo_Conversations_OwnerInputResultRequest()
-            result.agentID = scope.agentID
-            result.conversationID = scope.conversationID
-            result.requestID = input.acceptance.requestID
-            let status: Chapchoo_Conversations_OwnerInputStatus = try await api.inputResult(
-              result, metadata: headers, options: VerifiedConnection.deadline)
+            var status = Chapchoo_Conversations_OwnerInputStatus()
+            if input.acceptance.hasExpiresAt {
+              status.failed = input.failure != .unspecified
+            } else {
+              var result = Chapchoo_Conversations_OwnerInputResultRequest()
+              result.agentID = scope.agentID
+              result.conversationID = scope.conversationID
+              result.requestID = input.acceptance.requestID
+              status = try await api.inputResult(
+                result, metadata: headers, options: VerifiedConnection.deadline)
+            }
             var resume = false
-            if self.isMac && !status.failed && status.delivery.observation == nil {
+            if !input.acceptance.hasExpiresAt && self.isMac
+              && !status.failed && status.delivery.observation == nil
+            {
               var query = Chapchoo_Computers_LocalInputRequest()
               query.agentID = scope.agentID
               query.conversationID = scope.conversationID
@@ -319,20 +390,38 @@ extension ActiveClient {
             if let previous = cached.first(where: { $0.receipt == input.acceptance }) {
               text = previous.text
             } else {
-              text = try await retainedText(input, scope: scope, api: api, headers: headers)
+              do {
+                text = try await retainedText(input, scope: scope, api: api, headers: headers)
+              } catch {
+                guard input.acceptance.hasExpiresAt else { throw error }
+                var query = Chapchoo_Conversations_OwnerInputAttemptRead()
+                query.key.agentID = scope.agentID
+                query.key.conversationID = scope.conversationID
+                query.key.requestID = input.acceptance.requestID
+                let attempt: Chapchoo_Conversations_OwnerInputAttempt =
+                  try await api
+                  .readInputAttempt(query, metadata: headers, options: VerifiedConnection.deadline)
+                if attempt.disposition == .delivered || attempt.disposition == .closed {
+                  return nil
+                }
+                throw error
+              }
             }
             return PendingChatInput(
               text: text, attachments: input.attachments.map(\.displayName),
               receipt: input.acceptance, failed: status.failed, needsResume: resume,
-              delivery: status.delivery.observation
+              delivery: status.delivery.observation, uploadIDs: input.attachments.map(\.id),
+              failure: input.failure
             )
           }
         }
         var values: [PendingChatInput] = []
-        for try await value in group { values.append(value) }
+        for try await value in group {
+          if let value { values.append(value) }
+        }
         return PendingPage(
           inputs: values.sorted { $0.receipt.acceptedAt < $1.receipt.acceptedAt },
-          closed: Set(retained.closedIds))
+          closed: closed)
       }
     }
   }
@@ -350,42 +439,6 @@ extension ActiveClient {
     }
   }
 
-  func removeInput(_ input: PendingChatInput, snapshot: ChatSnapshot) async throws {
-    guard input.failed else { throw ClientFailure.unavailable }
-    let scope = inputScope(snapshot)
-    try await connection.call(credential) { rpc, headers in
-      var request = Chapchoo_Conversations_OwnerDeleteInput()
-      request.scope = scope
-      request.requestID = input.receipt.requestID
-      let _: Google_Protobuf_Empty = try await Chapchoo_Conversations_Conversations.Client(
-        wrapping: rpc
-      )
-      .deleteInput(request, metadata: headers, options: VerifiedConnection.deadline)
-    }
-  }
-
-  func retryInput(_ input: PendingChatInput, snapshot: ChatSnapshot) async throws
-    -> Chapchoo_Conversations_InputAcceptance
-  {
-    guard snapshot.canSend, input.failed else { throw ClientFailure.unavailable }
-    let scope = inputScope(snapshot)
-    return try await connection.call(credential) { rpc, headers in
-      var request = Chapchoo_Conversations_OwnerRetryInput()
-      request.scope = scope
-      request.originalInputID = input.receipt.id
-      request.originalRequestID = input.receipt.requestID
-      request.requestID = UUID().uuidString
-      let receipt: Chapchoo_Conversations_InputAcceptance =
-        try await Chapchoo_Conversations_Conversations.Client(wrapping: rpc)
-        .retryInput(request, metadata: headers, options: VerifiedConnection.deadline)
-      guard receipt.requestID == request.requestID, receipt.conversationID == scope.conversationID
-      else {
-        throw ClientFailure.invalidResponse
-      }
-      return receipt
-    }
-  }
-
   private static var messageReadDeadline: CallOptions {
     var value = CallOptions.defaults
     value.timeout = .seconds(30)
@@ -400,11 +453,23 @@ struct PendingChatInput: Identifiable, Sendable {
   let failed: Bool
   var needsResume = false
   let delivery: Chapchoo_Conversations_InputDelivery.OneOf_Observation?
+  var uploadIDs: [String] = []
+  var failure: Chapchoo_Conversations_InputAttemptFailure = .unspecified
+  var key: InputAttemptKey { receipt.chatAttemptKey }
   var mayHaveBeenDelivered: Bool {
     if case .possibleForwarding = delivery { return failed }
     return false
   }
   var id: String { receipt.requestID }
+}
+
+extension Chapchoo_Conversations_InputAcceptance {
+  var chatAttemptKey: InputAttemptKey {
+    InputAttemptKey(
+      conversationID: conversationID, requestID: requestID,
+      snapshotID: target.snapshotID.isEmpty ? nil : target.snapshotID,
+      operationID: id)
+  }
 }
 
 func conversationRequest(_ agentID: String) -> Chapchoo_Conversations_OwnerConversationRequest {

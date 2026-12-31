@@ -1,3 +1,7 @@
+import {
+  clearChatAttemptContext,
+  clearChatAttemptScope,
+} from "@chapchoo/chat/containers/useChatSubmissions";
 import { createReactContainer } from "@chapchoo/ui/createReactContainer";
 import { AgentTheme } from "@chapchoo/ui/AgentTheme";
 import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
@@ -67,7 +71,6 @@ import {
 } from "./desktopNotifications";
 import type { AgentNotificationState } from "@chapchoo/rpc-client/wire/conversations";
 import type { DesktopWorkspaceNotifications } from "./desktopNotifications";
-import type { PendingChatSend, UpdateChatSend } from "./AgentChat";
 import type { ClientScope } from "./clientProtocol";
 import type { AccountKey } from "./clientConnections";
 import type { Agent, AgentOperations, CodexSource } from "./desktop";
@@ -110,8 +113,6 @@ interface AppViewProps {
   savingSource: boolean;
   creating: boolean;
   error: string | null;
-  pendingSend: PendingChatSend | undefined;
-  updateSend: UpdateChatSend;
   retained: RetainedChat | undefined;
   notification: NativeNotification | undefined;
   clearNotification: () => void;
@@ -130,9 +131,6 @@ interface AppViewProps {
 function useAppContainer(): AppViewProps {
   const [cache] = useState(() => new DesktopReadCache());
   const [, updateCache] = useState(0);
-  const [pendingSends, setPendingSends] = useState(
-    () => new Map<string, { context: string; send: PendingChatSend }>(),
-  );
   const rejectedLists = useRef(new Map<string, string>());
   const invalidate = useCallback(
     (installation: string, accountId?: string): void => {
@@ -143,16 +141,7 @@ function useAppContainer(): AppViewProps {
           rejectedLists.current.delete(key);
         }
       }
-      setPendingSends(
-        (pending) =>
-          new Map(
-            [...pending].filter(
-              ([, entry]) =>
-                entry.context !== prefix &&
-                !entry.context.startsWith(prefix.slice(0, -1) + ","),
-            ),
-          ),
-      );
+      void clearChatAttemptContext(prefix).catch(() => {});
       updateCache((value) => value + 1);
     },
     [cache],
@@ -489,29 +478,6 @@ function useAppContainer(): AppViewProps {
   const selectedId = selected?.id;
   const actualAgent = useRef<string | undefined>(undefined);
   actualAgent.current = selectedId;
-  const chatGeneration = selectedId
-    ? cache.chatGeneration(contextKey, selectedId)
-    : 0;
-  const updateSend: UpdateChatSend = useCallback(
-    (agentId, update): void => {
-      const key = JSON.stringify([contextKey, agentId]);
-      setPendingSends((previous) => {
-        if (
-          agentId !== selectedId ||
-          chatGeneration !== cache.chatGeneration(contextKey, agentId)
-        )
-          return previous;
-        const active = previous.get(key)?.send;
-        const next = update(active);
-        if (active === next) return previous;
-        const pending = new Map(previous);
-        if (next) pending.set(key, { context: contextKey, send: next });
-        else pending.delete(key);
-        return pending;
-      });
-    },
-    [cache, contextKey, chatGeneration, selectedId],
-  );
   const selectedHandle = selected?.handle;
   const selectedScope = useMemo(() => {
     if (!scope || !selectedId || !selectedHandle) return undefined;
@@ -657,11 +623,9 @@ function useAppContainer(): AppViewProps {
   const onDenied = useCallback((): void => {
     if (scopeGeneration !== cache.generation(contextKey) || !selectedId) return;
     cache.clear(contextKey, selectedId);
-    setPendingSends((previous) => {
-      const pending = new Map(previous);
-      pending.delete(JSON.stringify([contextKey, selectedId]));
-      return pending;
-    });
+    void clearChatAttemptScope(JSON.stringify([contextKey, selectedId])).catch(
+      () => {},
+    );
     if (currentScope.current === scope && actualAgent.current === selectedId) {
       setLocations((known) => new Map(known).set(contextKey, allAgents));
       retryRequested.current = contextKey;
@@ -741,10 +705,6 @@ function useAppContainer(): AppViewProps {
     contextKey,
     agentOperations,
     selectedScope,
-    pendingSend: selected
-      ? pendingSends.get(JSON.stringify([contextKey, selected.id]))?.send
-      : undefined,
-    updateSend,
     retained,
     notification,
     clearNotification,
@@ -777,8 +737,6 @@ function AppView({
   savingSource,
   creating,
   error,
-  pendingSend,
-  updateSend,
   retained,
   notification,
   clearNotification,
@@ -1062,8 +1020,7 @@ function AppView({
                     scope={selectedScope}
                     source={source}
                     onSource={observeSource}
-                    pending={pendingSend}
-                    updateSend={updateSend}
+                    outboxScope={JSON.stringify([contextKey, selected.id])}
                     retained={retained}
                     notification={
                       notification?.agentId === selected.id

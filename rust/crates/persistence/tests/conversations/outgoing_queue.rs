@@ -653,6 +653,33 @@ async fn exercise_versioned_owner_admission(
         failed.disposition,
         ConversationAttemptDisposition::Failed(ConversationAttemptFailure::MissingDeliveryEvidence)
     );
+    let retained = store
+        .conversation_inputs(&owner, scope, None, 25, f.now)
+        .await?;
+    let retained_a = retained
+        .iter()
+        .find(|input| input.reference.id == first.id)
+        .ok_or("Missing retained independent first input")?;
+    let retained_b = retained
+        .iter()
+        .find(|input| input.reference.id == second.id)
+        .ok_or("Missing retained independent second input")?;
+    assert_eq!(retained_a.expires_at, Some(first.expires_at()));
+    assert_eq!(
+        retained_a.lineage_id.as_deref(),
+        first.lineage_id.as_deref()
+    );
+    assert_eq!(
+        retained_a.failure,
+        Some(ConversationAttemptFailure::MissingDeliveryEvidence)
+    );
+    assert_eq!(retained_b.expires_at, Some(second.expires_at()));
+    assert_eq!(
+        retained_b.lineage_id.as_deref(),
+        second.lineage_id.as_deref()
+    );
+    assert_eq!(retained_b.failure, None);
+
     let retry_parent = IndependentInputParent {
         conversation_id: draft.conversation_id.clone(),
         request_id: first.request_id.clone(),
@@ -763,6 +790,69 @@ async fn exercise_versioned_owner_admission(
             &key(&second.request_id),
             Some(&second.id),
             &second.target,
+            f.now,
+        )
+        .await?;
+    let legacy_draft = AcceptConversationInput {
+        request_id: "before-chat-upgrade".into(),
+        conversation_id: Some(scope.conversation_id.into()),
+        target: scope.target.clone(),
+        ..delayed.clone()
+    };
+    let legacy = store
+        .admit_conversation_input(&owner, &legacy_draft, f.now)
+        .await
+        .map_err(|error| format!("Seed retained legacy input: {error:?}"))?
+        .into_receipt();
+    store
+        .fail_conversation_input(scope.conversation_id, &legacy.id)
+        .await?;
+    let legacy_parent = chapchoo_persistence::IndependentInputParent {
+        conversation_id: Some(legacy.conversation_id.clone()),
+        request_id: legacy.request_id.clone(),
+        operation_id: Some(legacy.id.clone()),
+        target: legacy.target.clone(),
+    };
+    let upgraded = AcceptConversationInput {
+        request_id: "after-chat-upgrade".into(),
+        ..legacy_draft.clone()
+    };
+    let upgrade_policy = || chapchoo_persistence::InputAdmissionPolicy {
+        retry_parent: Some(&legacy_parent),
+        ..policy()
+    };
+    let replacement = store
+        .admit_configured_input((&owner).into(), &upgraded, &[], f.now, upgrade_policy())
+        .await
+        .map_err(|error| format!("Retry retained legacy input: {error:?}"))?
+        .into_receipt();
+    assert_eq!(replacement.lineage_id.as_deref(), Some(legacy.id.as_str()));
+    assert_eq!(
+        store
+            .admit_configured_input((&owner).into(), &upgraded, &[], f.now, upgrade_policy())
+            .await?
+            .into_receipt()
+            .id,
+        replacement.id,
+    );
+    let previous = store
+        .independent_input_status((&owner).into(), &key(&legacy.request_id), None, f.now)
+        .await?
+        .ok_or("Missing historical retry link")?;
+    assert_eq!(previous.disposition, ConversationAttemptDisposition::Closed);
+    assert_eq!(
+        previous.replacement.ok_or("Missing upgraded successor")?.id,
+        replacement.id
+    );
+    store
+        .fail_conversation_input(scope.conversation_id, &replacement.id)
+        .await?;
+    store
+        .close_independent_input(
+            (&owner).into(),
+            &key(&upgraded.request_id),
+            Some(&replacement.id),
+            &replacement.target,
             f.now,
         )
         .await?;

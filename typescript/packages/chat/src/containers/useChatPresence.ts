@@ -131,6 +131,7 @@ export function useChatPresenceItem({
       if (
         instant ||
         reduce ||
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
         visibility === "hidden" ||
         (settled.current && !interrupted && start === target)
       ) {
