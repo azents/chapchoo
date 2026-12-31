@@ -1296,9 +1296,9 @@ struct Live {
     preparation: crate::NativePreparationObservation,
     requested_supply: HarnessSupply,
     applied_supply: HarnessSupply,
-    _launch: tempfile::TempDir,
+    launch: Arc<tempfile::TempDir>,
     task_guidance: Option<TaskGuidance>,
-    task_skill: Option<task_guidance::ManagedSkill>,
+    task_skill: Option<Arc<task_guidance::ManagedSkill>>,
     capture: crate::CaptureLog,
     observations: Arc<Observations>,
     _authentication: NativeAuthenticationBinding,
@@ -1695,6 +1695,10 @@ impl State {
             }
             if let Some(material) = tools.task_guidance() {
                 live.task_guidance = Some(material.clone());
+                task_guidance::apply_during_setup(live, config.expires_at).await;
+            }
+            if config.expires_at <= tokio::time::Instant::now() {
+                return Err(Error::NotAdmitted);
             }
             live.setup_connection_id = tools.setup_connection_id().map(str::to_owned);
             return Ok(native_session);
@@ -2028,7 +2032,7 @@ impl State {
             preparation,
             requested_supply: supply,
             applied_supply: effective_supply,
-            _launch: launch,
+            launch: Arc::new(launch),
             task_guidance: tools.task_guidance().cloned(),
             task_skill: None,
             capture: source,
@@ -2106,6 +2110,10 @@ impl State {
         }
         live.observations.enable_normal_endings()?;
         provision.bind_verified_target(target);
+        task_guidance::apply_during_setup(live, deadline).await;
+        if expires_at <= tokio::time::Instant::now() {
+            return Err(Error::RetirementUnknown);
+        }
         Ok(id)
     }
     async fn respond_to(

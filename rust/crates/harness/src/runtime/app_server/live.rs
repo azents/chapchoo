@@ -654,7 +654,7 @@ impl LiveThread {
 
     pub(in crate::runtime) async fn verify_task_skill(
         &self,
-        skill: &task_guidance::ManagedSkill,
+        skill: &Arc<task_guidance::ManagedSkill>,
     ) -> Result<(), Error> {
         call(
             &self.connection.client,
@@ -668,7 +668,7 @@ impl LiveThread {
 
     pub(in crate::runtime) async fn discover_task_skill(
         &self,
-        skill: &task_guidance::ManagedSkill,
+        skill: &Arc<task_guidance::ManagedSkill>,
     ) -> Result<(), Error> {
         #[derive(serde::Deserialize)]
         struct List {
@@ -709,7 +709,7 @@ impl LiveThread {
         if matches != 1 {
             return Err(Error::NotAdmitted);
         }
-        skill.verify()
+        skill.verify_on_disk().await
     }
 
     pub(in crate::runtime) fn models(&self) -> Option<NativeModelOptions> {
