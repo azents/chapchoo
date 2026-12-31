@@ -334,21 +334,24 @@ function discard(key: string, closed = false): Promise<boolean> {
   });
 }
 
-function discardSuperseded(entry: OutboxEntry): Promise<string[]> {
+function supersedes(entry: OutboxEntry, previous: OutboxEntry): boolean {
+  return (
+    previous.scope === entry.scope &&
+    previous.key !== entry.key &&
+    previous.attempt.bubbleId === entry.attempt.bubbleId &&
+    previous.attempt.expiresAt <= entry.attempt.expiresAt
+  );
+}
+
+function discardSuperseded(entry: OutboxEntry): Promise<void> {
   return transaction("readwrite", (store, done) => {
     const request = store.index("scope").getAll(entry.scope);
     request.onsuccess = () => {
       const entries = request.result as StoredAttempt[];
-      const keys = entries
-        .filter(
-          (previous) =>
-            previous.key !== entry.key &&
-            previous.attempt.bubbleId === entry.attempt.bubbleId &&
-            previous.attempt.expiresAt <= entry.attempt.expiresAt,
-        )
-        .map((previous) => previous.key);
-      for (const key of keys) store.delete(key);
-      done(keys);
+      for (const previous of entries) {
+        if (supersedes(entry, previous)) store.delete(previous.key);
+      }
+      done(void 0);
     };
   });
 }
@@ -490,8 +493,8 @@ export function useChatSubmissions(
   }
   async function releaseParent(entry: OutboxEntry): Promise<void> {
     if (!entry.attempt.parent || !owns(entry.scope)) return;
-    const keys = new Set(await discardSuperseded(entry).catch(() => []));
-    setPending((items) => items.filter((item) => !keys.has(item.key)));
+    await discardSuperseded(entry).catch(() => {});
+    setPending((items) => items.filter((item) => !supersedes(entry, item)));
   }
   async function accepted(
     entry: OutboxEntry,

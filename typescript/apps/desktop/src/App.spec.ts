@@ -1319,6 +1319,47 @@ test("retries a rejected bubble with a fresh explicit Send", async ({
   await expect(editor).toHaveText("A new draft");
 });
 
+test("clears a local storage failure after its retry delivers", async ({
+  page,
+}) => {
+  await installFixture(page, [first]);
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "Atlas" })
+    .click();
+  await page.evaluate(() => {
+    const put = Reflect.get<IDBObjectStore, "put">(
+      IDBObjectStore.prototype,
+      "put",
+    );
+    let failNext = true;
+    IDBObjectStore.prototype.put = function (
+      ...args: Parameters<typeof put>
+    ): IDBRequest<IDBValidKey> {
+      const request = put.apply(this, args);
+      if (failNext && this.transaction.db.name === "chapchoo-chat-attempts") {
+        failNext = false;
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  const text = "Keep this draft after storage fails.";
+  const failure = page.getByRole("button", { name: "Delivery failed" });
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(failure).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Allow once/ })).toHaveCount(0);
+  await failure.click();
+  await page.getByRole("menuitem", { name: "Send again" }).click();
+  await expect(page.getByRole("radio", { name: /Allow once/ })).toBeVisible();
+  await expect(failure).toHaveCount(0);
+  await expect(
+    page.getByRole("log").getByText(text, { exact: true }),
+  ).toHaveCount(1);
+});
+
 test("opens model choices before the first message", async ({ page }) => {
   await installFixture(page, [first], "prepared");
   await page.goto("/");
