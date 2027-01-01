@@ -115,6 +115,31 @@ struct AgentChatView: View {
     }
   }
 
+  private func positionOpeningMessage() {
+    guard let id = model.scrollingTo, !jumpRequested,
+      !scroll.following || id == model.unreadMarker
+    else { return }
+    if id == model.visibleMessages.last?.id, id == model.unreadMarker,
+      model.pending.isEmpty, model.questions.isEmpty
+    {
+      // Keep the latest row onscreen until SwiftUI measures it.
+      guard let frame = receiptFrames.items[id], let receiptBounds else {
+        if !scroll.following { scroll.follow() }
+        return
+      }
+      if frame.height + ChapchooTheme.contentPadding <= receiptBounds.upperBound
+        - receiptBounds.lowerBound
+      {
+        model.scrollingTo = nil
+        scroll.follow()
+        return
+      }
+    }
+    model.scrollingTo = nil
+    scroll.beginReading()
+    scroll.position.scrollTo(id: id, anchor: .top)
+  }
+
   private func observeReadableMessages() {
     guard scenePhase == .active, model.notificationState != nil,
       !navigationVisible, !details, !settings, !activity, !savedReplies,
@@ -218,7 +243,10 @@ struct AgentChatView: View {
     } action: {
       viewportHeight = $0
     }
-    .onChange(of: receiptBounds) { observeReadableMessages() }
+    .onChange(of: receiptBounds) {
+      positionOpeningMessage()
+      observeReadableMessages()
+    }
     .chapchooCanvas()
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(isCompact ? .hidden : .visible, for: .navigationBar)
@@ -571,10 +599,21 @@ struct AgentChatView: View {
         }
       }
       .scrollTargetLayout()
+      .overlay(alignment: .top) {
+        // Mount after deceleration so a prepend keeps the current row anchored.
+        if gestureHead == nil, model.hasOlder, let first = model.visibleMessages.first {
+          Color.clear.frame(height: 1)
+            .onScrollVisibilityChange { visible in
+              if visible { model.readOlder() }
+            }
+            .id(first.id)
+        }
+      }
       .padding(.top, ChapchooTheme.contentPadding)
       .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
       .onPreferenceChange(ReceiptFramePreference.self) { frames in
         receiptFrames.items = frames
+        positionOpeningMessage()
         if let notification, notificationIsVisible(notification) {
           finishNotification(notification.id, true)
         }
@@ -600,7 +639,7 @@ struct AgentChatView: View {
           .allowsHitTesting(false)
       }
     }
-    .onScrollPhaseChange { previous, phase, context in
+    .onScrollPhaseChange { _, phase, _ in
       if phase == .interacting
         || (phase == .decelerating && gestureHead == nil && !jumpRequested)
       {
@@ -609,14 +648,6 @@ struct AgentChatView: View {
         gestureHead = model.visibleMessages.last?.order
         observeReadableMessages()
       } else if phase == .idle {
-        // Wait for the swipe to settle so the lazy stack can keep the visible row anchored.
-        let geometry = context.geometry
-        if previous == .interacting || previous == .decelerating,
-          geometry.contentOffset.y + geometry.contentInsets.top <= 64,
-          !jumpRequested, taskReport == nil, model.hasOlder
-        {
-          model.readOlder()
-        }
         observeReadableMessages()
         gestureHead = nil
       }
@@ -630,14 +661,7 @@ struct AgentChatView: View {
       }
     )
     .onChange(of: scroll.readingAnchor) { model.visibleAnchorChanged(scroll.readingAnchor) }
-    .onChange(of: model.scrollingTo, initial: true) {
-      if let id = model.scrollingTo, !jumpRequested,
-        !scroll.following || id == model.unreadMarker
-      {
-        scroll.beginReading()
-        scroll.position.scrollTo(id: id, anchor: .top)
-      }
-    }
+    .onChange(of: model.scrollingTo, initial: true) { positionOpeningMessage() }
     .onChange(of: model.verifiedJumpTail?.id) { observeReadableMessages() }
     .onChange(of: model.notificationState) { observeReadableMessages() }
     .onChange(of: model.state.conversationID, initial: true) { refreshSavedReplies() }

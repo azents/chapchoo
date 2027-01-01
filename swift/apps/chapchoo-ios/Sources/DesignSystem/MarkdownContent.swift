@@ -61,19 +61,21 @@ private struct MarkdownBlocks: View {
           verticalSpacing: ChapchooMetrics.smallSpacing
         ) {
           ForEach(rows.indices, id: \.self) { row in
-            GridRow {
+            GridRow(alignment: .top) {
               ForEach(rows[row].indices, id: \.self) { column in
-                Text(rows[row][column])
-                  .fontWeight(row == 0 ? .semibold : .regular)
-                  .frame(maxWidth: 220, alignment: .leading)
-                  .fixedSize(horizontal: false, vertical: true)
-                  .gridColumnAlignment(alignment(columns[column]))
+                TableCell {
+                  Text(rows[row][column])
+                    .fontWeight(row == 0 ? .semibold : .regular)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .gridColumnAlignment(alignment(columns[column]))
               }
             }
           }
         }
         .padding(.vertical, ChapchooMetrics.smallSpacing)
       }
+      .fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -94,5 +96,21 @@ private struct MarkdownBlocks: View {
     case 5: .subheadline.bold()
     default: .footnote.bold()
     }
+  }
+}
+
+// Grid measures ideal cell sizes before placing columns. Use the same wrap
+// width in both passes so a multiline cell contributes its full height.
+private struct TableCell: Layout {
+  private let wrapping = ProposedViewSize(width: 220, height: nil)
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    subviews.first?.sizeThatFits(wrapping) ?? .zero
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: wrapping)
   }
 }

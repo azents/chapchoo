@@ -124,3 +124,24 @@ func markdownUnderlinesOnlyActiveLinksAndPreservesEmphasis() throws {
     Attachment.record(data, named: appearance == .light ? "Links-light.png" : "Links-dark.png")
   }
 }
+
+@Test @MainActor
+func multilineTableReservesHeightForWrappedKoreanText() {
+  func height(_ note: String, size: DynamicTypeSize) -> CGFloat {
+    let table = MarkdownContent(
+      source: """
+        | 항공편 | 확인한 가격 |
+        | --- | --- |
+        | 델타 DL197 | 편도 가격 미확인 |
+        | 알래스카 AS119 | \(note) |
+        | 다음 항공편 | 확인 중 |
+        """
+    ).dynamicTypeSize(size)
+    let host = UIHostingController(rootView: table)
+    return host.sizeThatFits(in: CGSize(width: 350, height: 2000)).height
+  }
+  for size in [DynamicTypeSize.large, .accessibility1] {
+    let long = height("공식 사이트에 해당 날짜 편도 **$839부터** 표시. 항공편별 적용 여부는 추가 확인이 필요해.", size: size)
+    #expect(long > height("가격 미확인", size: size) + 20)
+  }
+}
