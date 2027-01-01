@@ -28,6 +28,10 @@ macro_rules! verify_chat_request_key_migration {
         let connection = &mut $connection;
         assert_eq!(
             connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000073"
+        );
+        assert_eq!(
+            connection.revert_last_migration($migrations)?.to_string(),
             "00000000000072"
         );
         assert_eq!(
@@ -95,6 +99,10 @@ macro_rules! verify_chat_request_key_migration {
              FROM agents a JOIN conversations c ON c.agent_id=a.id
              WHERE a.handle='chat-fixture';",
         )?;
+        assert_eq!(
+            connection.revert_last_migration($migrations)?.to_string(),
+            "00000000000073"
+        );
         assert_eq!(
             connection.revert_last_migration($migrations)?.to_string(),
             "00000000000072"

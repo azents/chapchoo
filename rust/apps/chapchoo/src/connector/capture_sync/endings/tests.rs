@@ -99,6 +99,14 @@ macro_rules! capture_fixture {
 }
 
 capture_fixture!(
+    reserve_work_session: WorkSessionRoute -> captured::OptionalWorkSessionStart,
+    begin_work_session: WorkSessionGeneration -> captured::WorkSessionLaunchAdmission,
+    observe_work_session_start: WorkSessionStarted -> (),
+    rebind_work_session: WorkSessionRebind -> (),
+    append_work_session_capture: WorkSessionCapturePiece -> captured::CapturePieceResult,
+    check_work_session_stop: WorkSessionGeneration -> captured::WorkSessionStopStatus,
+    poll_work_session_request: WorkSessionRequest -> captured::WorkSessionRequestAnswer,
+    report_work_session_terminal: WorkSessionEnded -> (),
     begin_task_review: TaskDispatchRequest -> captured::OptionalTaskReview,
     settle_task_review: TaskReviewReport -> (),
     begin_task_dispatch: TaskDispatchRequest -> captured::OptionalTaskDispatch,

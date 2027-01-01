@@ -89,6 +89,13 @@ pub struct ConnectorSource<'a> {
     pub connection_id: &'a str,
     pub credential: &'a SecretDigest,
 }
+
+/// Capabilities negotiated for the current authenticated Connector connection.
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectorCapabilities {
+    pub input_epoch: crate::OwnerInputEpoch,
+    pub work_sessions: bool,
+}
 impl fmt::Debug for ConnectorSource<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ConnectorSource([REDACTED])")
@@ -709,6 +716,29 @@ impl Store {
         policy: DirectoryPolicy,
         input_epoch: crate::OwnerInputEpoch,
     ) -> Result<ComponentRoute, StoreError> {
+        self.admit_connector_connection_with_capabilities(
+            session_id,
+            key,
+            expected,
+            owner,
+            policy,
+            ConnectorCapabilities {
+                input_epoch,
+                work_sessions: false,
+            },
+        )
+        .await
+    }
+
+    pub async fn admit_connector_connection_with_capabilities(
+        &self,
+        session_id: &str,
+        key: &SecretDigest,
+        expected: Option<&ConnectionOwner>,
+        owner: &ConnectionOwner,
+        policy: DirectoryPolicy,
+        capabilities: ConnectorCapabilities,
+    ) -> Result<ComponentRoute, StoreError> {
         if !valid_id(session_id) {
             return Err(StoreError::InvalidInput);
         }
@@ -737,11 +767,12 @@ impl Store {
             let expiry = policy.expiry(now, true)?;
             let conflict = session.route_scope().conflict_key();
             let upsert = format!(
-                "INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at,local_agent_id,independent_input)
-                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT {conflict} DO UPDATE SET
+                "INSERT INTO connector_connections(computer_id,session_id,control_id,connection_id,credential_hash,expires_at,local_agent_id,independent_input,work_sessions)
+                 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT {conflict} DO UPDATE SET
                     session_id=excluded.session_id,control_id=excluded.control_id,
                     connection_id=excluded.connection_id,credential_hash=excluded.credential_hash,
-                    expires_at=excluded.expires_at,independent_input=excluded.independent_input"
+                    expires_at=excluded.expires_at,independent_input=excluded.independent_input,
+                    work_sessions=excluded.work_sessions"
             );
             diesel::sql_query(dialect.query(&upsert))
                 .bind::<IdentitySql, _>(session.computer_id)
@@ -757,7 +788,8 @@ impl Store {
                 .bind::<Binary, _>(key.as_bytes().as_slice())
                 .bind::<BigInt, _>(expiry)
                 .bind::<Nullable<IdentitySql>, _>(session.local_agent_id)
-                .bind::<diesel::sql_types::Bool, _>(input_epoch == crate::OwnerInputEpoch::Independent)
+                .bind::<diesel::sql_types::Bool, _>(capabilities.input_epoch == crate::OwnerInputEpoch::Independent)
+                .bind::<diesel::sql_types::Bool, _>(capabilities.work_sessions)
                 .execute(connection)
                 .await?;
             diesel::sql_query(dialect.query(

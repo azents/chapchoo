@@ -39,6 +39,8 @@ pub use input_owner::{
 pub use normalize::{NativeNormalizationError, NormalizedCapture, normalize_captured_event};
 use std::fmt;
 
+mod work_sessions;
+
 #[derive(Clone)]
 pub struct ConversationService {
     store: Store,

@@ -176,6 +176,7 @@ pub(super) struct Approval {
     turn: String,
     details: ApprovalDetails,
     responder: Option<oneshot::Sender<Result<Value, i32>>>,
+    deadline: Option<tokio::time::Instant>,
 }
 
 pub(super) struct ApprovalDetails {
@@ -393,7 +394,7 @@ impl Approval {
             None,
             &BTreeSet::from(["chapchoo".to_owned()]),
         )
-        .map(|details| Self::prepare(target, position, active_turn, details)))
+        .map(|details| Self::prepare(target, position, active_turn, details, false)))
     }
 
     pub(super) fn decode(
@@ -465,18 +466,39 @@ impl Approval {
         position: SourcePosition,
         active_turn: &str,
         details: ApprovalDetails,
+        worker: bool,
     ) -> (Self, super::wire::ServerReply) {
         let (responder, reply) = oneshot::channel();
-        (
-            Self {
-                target,
-                position,
-                turn: active_turn.to_owned(),
-                details,
-                responder: Some(responder),
+        let deadline = worker.then(|| {
+            tokio::time::Instant::now()
+                + std::time::Duration::from_millis(
+                    chapchoo_domain::ACTION_PERMISSION_WINDOW_MS.unsigned_abs(),
+                )
+        });
+        let approval = Self {
+            target,
+            position,
+            turn: active_turn.to_owned(),
+            details,
+            responder: Some(responder),
+            deadline,
+        };
+        let reply = match deadline {
+            Some(deadline) => super::wire::ServerReply::Expiring {
+                reply,
+                deadline,
+                on_expiry: approval.expired_reply(),
             },
-            super::wire::ServerReply::Deferred(reply),
-        )
+            None => super::wire::ServerReply::Deferred(reply),
+        };
+        (approval, reply)
+    }
+
+    pub(super) fn permission_remaining_ms(&self) -> Option<i64> {
+        let duration = self
+            .deadline?
+            .saturating_duration_since(tokio::time::Instant::now());
+        i64::try_from(duration.as_millis()).ok()
     }
 
     pub(super) fn cancelled(&self) -> bool {
@@ -515,10 +537,40 @@ impl Approval {
         active_turn: &str,
         choice: Choice<'_>,
     ) -> Result<(), Error> {
-        if target != &self.target || position != &self.position || active_turn != self.turn {
+        if target != &self.target
+            || position != &self.position
+            || active_turn != self.turn
+            || self
+                .deadline
+                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+        {
             return Err(Error::NotAdmitted);
         }
-        let reply = match (&self.details.reply, choice) {
+        let reply = self.reply_for(choice)?;
+        self.responder
+            .take()
+            .ok_or(Error::NotAdmitted)?
+            .send(Ok(reply))
+            .map_err(|_| Error::NotAdmitted)
+    }
+
+    fn expired_reply(&self) -> Result<Value, i32> {
+        let question = self.question(self.target.native_session.as_str());
+        let decline = crate::InteractiveResponse::expire_permission(String::new(), &question);
+        let crate::InteractiveResponse::Permission { response, .. } = decline else {
+            return Err(-32603);
+        };
+        let choice = match &response.outcome {
+            schema::RequestPermissionOutcome::Selected(selection) => {
+                Choice::Selected(selection.option_id.0.as_ref())
+            }
+            _ => Choice::Cancelled,
+        };
+        self.reply_for(choice).map_err(|_| -32603)
+    }
+
+    fn reply_for(&self, choice: Choice<'_>) -> Result<Value, Error> {
+        Ok(match (&self.details.reply, choice) {
             (ApprovalReply::Sandbox(proposal), choice) => {
                 proposal.answer(choice).ok_or(Error::NotAdmitted)?
             }
@@ -541,11 +593,74 @@ impl Approval {
                 json!({"decision": ItemDecision::Cancel})
             }
             _ => return Err(Error::NotAdmitted),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::NativeTextTarget;
+    use chapchoo_domain::{EventOccurrenceId, NativeConversationId, SnapshotId};
+
+    #[tokio::test]
+    async fn worker_approval_expires_without_a_control_stream()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let target = NativeTextTarget {
+            snapshot: SnapshotId::parse("work-capture".into())?,
+            native_session: NativeConversationId::parse("worker".into())?,
         };
-        self.responder
-            .take()
-            .ok_or(Error::NotAdmitted)?
-            .send(Ok(reply))
-            .map_err(|_| Error::NotAdmitted)
+        let position = SourcePosition::new(1, EventOccurrenceId::parse("permission".into())?)?;
+        let before = tokio::time::Instant::now();
+        let (mut approval, reply) = Approval::prepare(
+            target.clone(),
+            position.clone(),
+            "worker-turn",
+            ApprovalDetails {
+                title: "Allow command?".into(),
+                description: None,
+                reply: ApprovalReply::Item(vec![ItemDecision::Accept, ItemDecision::Decline]),
+            },
+            true,
+        );
+        let super::super::wire::ServerReply::Expiring {
+            reply,
+            deadline,
+            on_expiry,
+        } = reply
+        else {
+            return Err("Worker approval has no local expiration".into());
+        };
+        assert!(deadline >= before + std::time::Duration::from_secs(180));
+        let sibling = NativeTextTarget {
+            native_session: NativeConversationId::parse("sibling".into())?,
+            ..target.clone()
+        };
+        assert!(matches!(
+            approval.answer(
+                &sibling,
+                &position,
+                "worker-turn",
+                Choice::Selected("approve-once")
+            ),
+            Err(Error::NotAdmitted)
+        ));
+        approval.deadline = Some(before);
+        assert!(matches!(
+            approval.answer(
+                &target,
+                &position,
+                "worker-turn",
+                Choice::Selected("approve-once")
+            ),
+            Err(Error::NotAdmitted)
+        ));
+        let expired = super::super::wire::ServerReply::Expiring {
+            reply,
+            deadline: before,
+            on_expiry,
+        };
+        assert_eq!(expired.receive().await?, Ok(json!({"decision": "decline"})));
+        Ok(())
     }
 }

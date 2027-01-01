@@ -163,7 +163,7 @@ safe_debug!(
     ConversationAnswerForwardingAdmission
 );
 
-const APPROVAL_WINDOW_MS: i64 = 180_000;
+use chapchoo_domain::ACTION_PERMISSION_WINDOW_MS as APPROVAL_WINDOW_MS;
 
 fn approval_deadline_elapsed(deadline: Option<i64>, now: i64) -> bool {
     deadline.is_some_and(|deadline| now >= deadline)

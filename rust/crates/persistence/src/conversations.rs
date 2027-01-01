@@ -79,7 +79,11 @@ pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,
     ConversationInputWake, QueuedInputCursor, QueuedInputEntry,
 };
-pub use work_sessions::{DEFAULT_WORK_SESSION_LIMIT, WorkSessionAssignment, WorkSessionSummary};
+pub use work_sessions::{
+    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope,
+    WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionSummary,
+    WorkSessionTerminal,
+};
 
 use crate::{
     Store, StoreError,

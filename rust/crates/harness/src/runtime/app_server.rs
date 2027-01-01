@@ -4,7 +4,7 @@ mod forms;
 pub(in crate::runtime) mod judge;
 mod live;
 pub(super) mod progress;
-pub(super) use live::{Connection, LiveThread};
+pub(super) use live::{Connection, InitializedConnection, LiveThread};
 mod permissions;
 mod questions;
 mod sandbox;

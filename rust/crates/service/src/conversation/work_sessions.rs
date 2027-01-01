@@ -1,0 +1,258 @@
+//! Execution-only delegation boundaries for the authenticated Connector.
+
+use super::*;
+use chapchoo_domain::NativeConversationId;
+use chapchoo_persistence::{
+    CapturedEventPair, ConversationAnswer, ConversationRecordKind, ReservedWorkSession,
+    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionRoute,
+    WorkSessionTerminal,
+};
+use serde::Deserialize;
+
+impl ConversationService {
+    pub async fn poll_work_request(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        observation: &WorkRequestObservation<'_>,
+    ) -> Result<Option<Vec<u8>>, ServiceError> {
+        Ok(self
+            .store
+            .poll_work_request(route, generation, observation)
+            .await?)
+    }
+
+    pub async fn close_work_request(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        responder: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .close_work_request(route, generation, responder)
+            .await?)
+    }
+
+    pub async fn accept_work_answer(
+        &self,
+        actor: chapchoo_persistence::OwnerAdmission<'_>,
+        scope: &WorkRequestOwnerScope<'_>,
+        answer: ConversationAnswer,
+        now: i64,
+    ) -> Result<(), ServiceError> {
+        let (target, original) = self.store.work_request_question(actor, scope, now).await?;
+        super::answers::validate_conversation_answer(&target, &original, &answer)
+            .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
+        let payload = match super::answers::encode_native_answer(answer)
+            .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?
+        {
+            super::answers::EncodedNativeAnswer::Permission(bytes)
+            | super::answers::EncodedNativeAnswer::Form(bytes) => bytes,
+        };
+        Ok(self
+            .store
+            .accept_work_answer(actor, scope, &payload, now)
+            .await?)
+    }
+
+    pub async fn work_session_stop_requested(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+    ) -> Result<bool, ServiceError> {
+        Ok(self
+            .store
+            .work_session_stop_requested(route, generation)
+            .await?)
+    }
+    pub async fn work_session_source(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        snapshot: &SnapshotId,
+    ) -> Result<NativeConversationId, ServiceError> {
+        Ok(self
+            .store
+            .work_session_source(route, generation, snapshot)
+            .await?)
+    }
+
+    pub async fn ingest_work_session_capture(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        snapshot: &SnapshotId,
+        native: &NativeConversationId,
+        position: &SourcePosition,
+        raw: Vec<u8>,
+    ) -> Result<(), ServiceError> {
+        let records = work_session_display(snapshot, native, position, &raw)
+            .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
+        self.store
+            .append_work_session_capture(
+                route,
+                generation,
+                native,
+                &CapturedEventPair {
+                    snapshot: snapshot.clone(),
+                    position: position.clone(),
+                    raw,
+                    normalized: Vec::new(),
+                },
+                &records,
+            )
+            .await?;
+        Ok(())
+    }
+    pub async fn reserve_work_session(
+        &self,
+        route: WorkSessionRoute<'_>,
+    ) -> Result<Option<ReservedWorkSession>, ServiceError> {
+        Ok(self.store.reserve_work_session(route).await?)
+    }
+
+    pub async fn begin_work_session(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+    ) -> Result<WorkSessionLaunchAdmission, ServiceError> {
+        Ok(self.store.begin_work_session(route, generation).await?)
+    }
+
+    pub async fn observe_work_session_start(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        thread: &NativeConversationId,
+        snapshot: &SnapshotId,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .observe_work_session_start(route, generation, thread, snapshot)
+            .await?)
+    }
+
+    pub async fn rebind_work_session(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        previous_connection: &str,
+        thread: &NativeConversationId,
+        snapshot: &SnapshotId,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .rebind_work_session(route, generation, previous_connection, thread, snapshot)
+            .await?)
+    }
+
+    pub async fn record_work_session_terminal(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        outcome: WorkSessionTerminal,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .record_work_session_terminal(route, generation, outcome)
+            .await?)
+    }
+}
+
+fn work_session_display(
+    snapshot: &SnapshotId,
+    native: &NativeConversationId,
+    position: &SourcePosition,
+    raw: &[u8],
+) -> Result<Vec<chapchoo_persistence::ConversationRecordUpdate>, NativeNormalizationError> {
+    #[derive(Deserialize)]
+    struct Frame<'a> {
+        method: &'a str,
+        #[serde(borrow)]
+        params: Params<'a>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params<'a> {
+        thread_id: &'a str,
+        #[serde(borrow)]
+        item: Option<Item<'a>>,
+    }
+    #[derive(Deserialize)]
+    struct Item<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+    }
+    let frame: Frame<'_> =
+        serde_json::from_slice(raw).map_err(|_| NativeNormalizationError::InvalidEvent)?;
+    if frame.params.thread_id != native.as_str() {
+        return Err(NativeNormalizationError::WrongSession);
+    }
+    let display = match frame.method {
+        "item/agentMessage/delta" => true,
+        "item/started" | "item/completed" => frame.params.item.is_some_and(|item| {
+            matches!(
+                item.kind,
+                "agentMessage" | "plan" | "commandExecution" | "fileChange"
+            )
+        }),
+        _ => false,
+    };
+    if !display {
+        return Ok(Vec::new());
+    }
+    let normalized = normalize_captured_event(snapshot, position, native, raw)?;
+    Ok(normalized
+        .records
+        .into_iter()
+        .filter(|record| {
+            matches!(
+                record.kind,
+                ConversationRecordKind::Assistant
+                    | ConversationRecordKind::Tool
+                    | ConversationRecordKind::Plan
+                    | ConversationRecordKind::Notice
+            )
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chapchoo_domain::EventOccurrenceId;
+
+    #[test]
+    fn work_transcripts_keep_command_results_and_exclude_coordination_payloads()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let snapshot = SnapshotId::parse("work-capture".into())?;
+        let thread = NativeConversationId::parse("work-thread".into())?;
+        let position = SourcePosition::new(1, EventOccurrenceId::parse("event".into())?)?;
+        let mut event = serde_json::json!({
+            "method":"item/completed","params":{
+                "threadId":"work-thread","turnId":"turn",
+                "item":{"id":"item","type":"mcpToolCall","server":"chapchoo","tool":"report",
+                        "arguments":{"text":"private-coordination-fixture"}}
+            }
+        });
+        assert!(
+            work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes())?
+                .is_empty()
+        );
+        event["params"]["item"] = serde_json::json!({
+            "id":"item","type":"commandExecution","command":"echo fixture",
+            "status":"completed","aggregatedOutput":"fixture"
+        });
+        let projected =
+            work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes())?;
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].kind, ConversationRecordKind::Tool);
+        event["params"]["threadId"] = "sibling".into();
+        assert!(matches!(
+            work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes()),
+            Err(NativeNormalizationError::WrongSession)
+        ));
+        Ok(())
+    }
+}

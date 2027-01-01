@@ -314,16 +314,19 @@ impl ComputersService {
         &self,
         prepared: &PreparedComponentConnection,
     ) -> Result<ComponentRoute, ServiceError> {
-        self.admit_component_connection_with_input_epoch(
+        self.admit_component_connection_with_capabilities(
             prepared,
-            chapchoo_persistence::OwnerInputEpoch::Legacy,
+            chapchoo_persistence::ConnectorCapabilities {
+                input_epoch: chapchoo_persistence::OwnerInputEpoch::Legacy,
+                work_sessions: false,
+            },
         )
         .await
     }
-    pub async fn admit_component_connection_with_input_epoch(
+    pub async fn admit_component_connection_with_capabilities(
         &self,
         prepared: &PreparedComponentConnection,
-        input_epoch: chapchoo_persistence::OwnerInputEpoch,
+        capabilities: chapchoo_persistence::ConnectorCapabilities,
     ) -> Result<ComponentRoute, ServiceError> {
         let policy = self.policy.directory;
         Ok(match &prepared.target {
@@ -340,13 +343,13 @@ impl ComputersService {
             }
             ConnectionTarget::Connector(id) => {
                 self.store
-                    .admit_connector_connection_with_epoch(
+                    .admit_connector_connection_with_capabilities(
                         id,
                         &prepared.credential,
                         prepared.expected.as_ref(),
                         &prepared.owner,
                         policy,
-                        input_epoch,
+                        capabilities,
                     )
                     .await?
             }

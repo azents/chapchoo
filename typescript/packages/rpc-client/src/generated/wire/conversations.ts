@@ -158,6 +158,15 @@ export enum StopState {
   UNRECOGNIZED = -1,
 }
 
+export enum WorkSessionTerminal {
+  WORK_SESSION_TERMINAL_UNSPECIFIED = 0,
+  WORK_SESSION_TERMINAL_FINISHED = 1,
+  WORK_SESSION_TERMINAL_FAILED = 2,
+  WORK_SESSION_TERMINAL_UNCERTAIN = 3,
+  WORK_SESSION_TERMINAL_STOPPED = 4,
+  UNRECOGNIZED = -1,
+}
+
 export enum CaptureStatus {
   CAPTURE_STATUS_UNSPECIFIED = 0,
   CAPTURE_STATUS_NOT_STARTED = 1,
@@ -993,6 +1002,79 @@ export interface CaptureSource {
   sessionId: string;
   controlId: string;
   connectionId: string;
+}
+
+export interface WorkSessionRoute {
+  source: CaptureSource | undefined;
+  agentId: string;
+  mainConversationId: string;
+}
+
+export interface OptionalWorkSessionStart {
+  reservation: WorkSessionStart | undefined;
+}
+
+export interface WorkSessionStart {
+  sessionId: string;
+  generationId: string;
+  taskId: string;
+  title: string;
+  goal: string;
+  handover?: string | undefined;
+  requestedDirectory?: string | undefined;
+}
+
+export interface WorkSessionGeneration {
+  route: WorkSessionRoute | undefined;
+  generationId: string;
+}
+
+export interface WorkSessionLaunchAdmission {
+  launchGranted: boolean;
+}
+
+export interface WorkSessionStarted {
+  generation: WorkSessionGeneration | undefined;
+  target: NativeTarget | undefined;
+}
+
+/** A surviving worker proves continuity before a replacement stream may handle it. */
+export interface WorkSessionRebind {
+  running: WorkSessionStarted | undefined;
+  previousConnectionId: string;
+}
+
+export interface WorkSessionCapturePiece {
+  generation: WorkSessionGeneration | undefined;
+  snapshotId: string;
+  position: SourcePosition | undefined;
+  transferId: string;
+  totalBytes: number;
+  offset: number;
+  content: Uint8Array;
+}
+
+export interface WorkSessionStopStatus {
+  requested: boolean;
+}
+
+export interface WorkSessionRequest {
+  generation: WorkSessionGeneration | undefined;
+  responderToken: string;
+  position: SourcePosition | undefined;
+  kind: RequestKind;
+  originalQuestion: Uint8Array;
+  permissionRemainingMs?: bigint | undefined;
+  open: boolean;
+}
+
+export interface WorkSessionRequestAnswer {
+  answer?: Uint8Array | undefined;
+}
+
+export interface WorkSessionEnded {
+  generation: WorkSessionGeneration | undefined;
+  outcome: WorkSessionTerminal;
 }
 
 export interface ChatOriginalRequest {
@@ -11720,6 +11802,1006 @@ export const CaptureSource: MessageFns<CaptureSource> = {
     message.sessionId = object.sessionId ?? "";
     message.controlId = object.controlId ?? "";
     message.connectionId = object.connectionId ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionRoute(): WorkSessionRoute {
+  return { source: undefined, agentId: "", mainConversationId: "" };
+}
+
+export const WorkSessionRoute: MessageFns<WorkSessionRoute> = {
+  encode(message: WorkSessionRoute, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.source !== undefined) {
+      CaptureSource.encode(message.source, writer.uint32(10).fork()).join();
+    }
+    if (message.agentId !== "") {
+      writer.uint32(18).string(message.agentId);
+    }
+    if (message.mainConversationId !== "") {
+      writer.uint32(26).string(message.mainConversationId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionRoute {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionRoute();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.source = CaptureSource.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.mainConversationId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionRoute>, I>>(base?: I): WorkSessionRoute {
+    return WorkSessionRoute.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionRoute>, I>>(object: I): WorkSessionRoute {
+    const message = createBaseWorkSessionRoute();
+    message.source = (object.source !== undefined && object.source !== null)
+      ? CaptureSource.fromPartial(object.source)
+      : undefined;
+    message.agentId = object.agentId ?? "";
+    message.mainConversationId = object.mainConversationId ?? "";
+    return message;
+  },
+};
+
+function createBaseOptionalWorkSessionStart(): OptionalWorkSessionStart {
+  return { reservation: undefined };
+}
+
+export const OptionalWorkSessionStart: MessageFns<OptionalWorkSessionStart> = {
+  encode(message: OptionalWorkSessionStart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.reservation !== undefined) {
+      WorkSessionStart.encode(message.reservation, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OptionalWorkSessionStart {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOptionalWorkSessionStart();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.reservation = WorkSessionStart.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OptionalWorkSessionStart>, I>>(base?: I): OptionalWorkSessionStart {
+    return OptionalWorkSessionStart.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OptionalWorkSessionStart>, I>>(object: I): OptionalWorkSessionStart {
+    const message = createBaseOptionalWorkSessionStart();
+    message.reservation = (object.reservation !== undefined && object.reservation !== null)
+      ? WorkSessionStart.fromPartial(object.reservation)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionStart(): WorkSessionStart {
+  return {
+    sessionId: "",
+    generationId: "",
+    taskId: "",
+    title: "",
+    goal: "",
+    handover: undefined,
+    requestedDirectory: undefined,
+  };
+}
+
+export const WorkSessionStart: MessageFns<WorkSessionStart> = {
+  encode(message: WorkSessionStart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sessionId !== "") {
+      writer.uint32(10).string(message.sessionId);
+    }
+    if (message.generationId !== "") {
+      writer.uint32(18).string(message.generationId);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(26).string(message.taskId);
+    }
+    if (message.title !== "") {
+      writer.uint32(34).string(message.title);
+    }
+    if (message.goal !== "") {
+      writer.uint32(42).string(message.goal);
+    }
+    if (message.handover !== undefined) {
+      writer.uint32(50).string(message.handover);
+    }
+    if (message.requestedDirectory !== undefined) {
+      writer.uint32(58).string(message.requestedDirectory);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionStart {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionStart();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sessionId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.generationId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.goal = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.handover = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.requestedDirectory = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionStart>, I>>(base?: I): WorkSessionStart {
+    return WorkSessionStart.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionStart>, I>>(object: I): WorkSessionStart {
+    const message = createBaseWorkSessionStart();
+    message.sessionId = object.sessionId ?? "";
+    message.generationId = object.generationId ?? "";
+    message.taskId = object.taskId ?? "";
+    message.title = object.title ?? "";
+    message.goal = object.goal ?? "";
+    message.handover = object.handover ?? undefined;
+    message.requestedDirectory = object.requestedDirectory ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionGeneration(): WorkSessionGeneration {
+  return { route: undefined, generationId: "" };
+}
+
+export const WorkSessionGeneration: MessageFns<WorkSessionGeneration> = {
+  encode(message: WorkSessionGeneration, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.route !== undefined) {
+      WorkSessionRoute.encode(message.route, writer.uint32(10).fork()).join();
+    }
+    if (message.generationId !== "") {
+      writer.uint32(18).string(message.generationId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionGeneration {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionGeneration();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.route = WorkSessionRoute.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.generationId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionGeneration>, I>>(base?: I): WorkSessionGeneration {
+    return WorkSessionGeneration.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionGeneration>, I>>(object: I): WorkSessionGeneration {
+    const message = createBaseWorkSessionGeneration();
+    message.route = (object.route !== undefined && object.route !== null)
+      ? WorkSessionRoute.fromPartial(object.route)
+      : undefined;
+    message.generationId = object.generationId ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionLaunchAdmission(): WorkSessionLaunchAdmission {
+  return { launchGranted: false };
+}
+
+export const WorkSessionLaunchAdmission: MessageFns<WorkSessionLaunchAdmission> = {
+  encode(message: WorkSessionLaunchAdmission, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.launchGranted !== false) {
+      writer.uint32(8).bool(message.launchGranted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionLaunchAdmission {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionLaunchAdmission();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.launchGranted = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionLaunchAdmission>, I>>(base?: I): WorkSessionLaunchAdmission {
+    return WorkSessionLaunchAdmission.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionLaunchAdmission>, I>>(object: I): WorkSessionLaunchAdmission {
+    const message = createBaseWorkSessionLaunchAdmission();
+    message.launchGranted = object.launchGranted ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkSessionStarted(): WorkSessionStarted {
+  return { generation: undefined, target: undefined };
+}
+
+export const WorkSessionStarted: MessageFns<WorkSessionStarted> = {
+  encode(message: WorkSessionStarted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.target !== undefined) {
+      NativeTarget.encode(message.target, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionStarted {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionStarted();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.target = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionStarted>, I>>(base?: I): WorkSessionStarted {
+    return WorkSessionStarted.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionStarted>, I>>(object: I): WorkSessionStarted {
+    const message = createBaseWorkSessionStarted();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.target = (object.target !== undefined && object.target !== null)
+      ? NativeTarget.fromPartial(object.target)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionRebind(): WorkSessionRebind {
+  return { running: undefined, previousConnectionId: "" };
+}
+
+export const WorkSessionRebind: MessageFns<WorkSessionRebind> = {
+  encode(message: WorkSessionRebind, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.running !== undefined) {
+      WorkSessionStarted.encode(message.running, writer.uint32(10).fork()).join();
+    }
+    if (message.previousConnectionId !== "") {
+      writer.uint32(18).string(message.previousConnectionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionRebind {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionRebind();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.running = WorkSessionStarted.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.previousConnectionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionRebind>, I>>(base?: I): WorkSessionRebind {
+    return WorkSessionRebind.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionRebind>, I>>(object: I): WorkSessionRebind {
+    const message = createBaseWorkSessionRebind();
+    message.running = (object.running !== undefined && object.running !== null)
+      ? WorkSessionStarted.fromPartial(object.running)
+      : undefined;
+    message.previousConnectionId = object.previousConnectionId ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionCapturePiece(): WorkSessionCapturePiece {
+  return {
+    generation: undefined,
+    snapshotId: "",
+    position: undefined,
+    transferId: "",
+    totalBytes: 0,
+    offset: 0,
+    content: new Uint8Array(0),
+  };
+}
+
+export const WorkSessionCapturePiece: MessageFns<WorkSessionCapturePiece> = {
+  encode(message: WorkSessionCapturePiece, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.snapshotId !== "") {
+      writer.uint32(18).string(message.snapshotId);
+    }
+    if (message.position !== undefined) {
+      SourcePosition.encode(message.position, writer.uint32(26).fork()).join();
+    }
+    if (message.transferId !== "") {
+      writer.uint32(34).string(message.transferId);
+    }
+    if (message.totalBytes !== 0) {
+      writer.uint32(40).uint32(message.totalBytes);
+    }
+    if (message.offset !== 0) {
+      writer.uint32(48).uint32(message.offset);
+    }
+    if (message.content.length !== 0) {
+      writer.uint32(58).bytes(message.content);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionCapturePiece {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionCapturePiece();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.snapshotId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.position = SourcePosition.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.transferId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.totalBytes = reader.uint32();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.offset = reader.uint32();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.content = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionCapturePiece>, I>>(base?: I): WorkSessionCapturePiece {
+    return WorkSessionCapturePiece.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionCapturePiece>, I>>(object: I): WorkSessionCapturePiece {
+    const message = createBaseWorkSessionCapturePiece();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.snapshotId = object.snapshotId ?? "";
+    message.position = (object.position !== undefined && object.position !== null)
+      ? SourcePosition.fromPartial(object.position)
+      : undefined;
+    message.transferId = object.transferId ?? "";
+    message.totalBytes = object.totalBytes ?? 0;
+    message.offset = object.offset ?? 0;
+    message.content = object.content ?? new Uint8Array(0);
+    return message;
+  },
+};
+
+function createBaseWorkSessionStopStatus(): WorkSessionStopStatus {
+  return { requested: false };
+}
+
+export const WorkSessionStopStatus: MessageFns<WorkSessionStopStatus> = {
+  encode(message: WorkSessionStopStatus, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requested !== false) {
+      writer.uint32(8).bool(message.requested);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionStopStatus {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionStopStatus();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.requested = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionStopStatus>, I>>(base?: I): WorkSessionStopStatus {
+    return WorkSessionStopStatus.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionStopStatus>, I>>(object: I): WorkSessionStopStatus {
+    const message = createBaseWorkSessionStopStatus();
+    message.requested = object.requested ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkSessionRequest(): WorkSessionRequest {
+  return {
+    generation: undefined,
+    responderToken: "",
+    position: undefined,
+    kind: 0,
+    originalQuestion: new Uint8Array(0),
+    permissionRemainingMs: undefined,
+    open: false,
+  };
+}
+
+export const WorkSessionRequest: MessageFns<WorkSessionRequest> = {
+  encode(message: WorkSessionRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.responderToken !== "") {
+      writer.uint32(18).string(message.responderToken);
+    }
+    if (message.position !== undefined) {
+      SourcePosition.encode(message.position, writer.uint32(26).fork()).join();
+    }
+    if (message.kind !== 0) {
+      writer.uint32(32).int32(message.kind);
+    }
+    if (message.originalQuestion.length !== 0) {
+      writer.uint32(42).bytes(message.originalQuestion);
+    }
+    if (message.permissionRemainingMs !== undefined) {
+      if (BigInt.asIntN(64, message.permissionRemainingMs) !== message.permissionRemainingMs) {
+        throw new globalThis.Error("value provided for field message.permissionRemainingMs of type int64 too large");
+      }
+      writer.uint32(48).int64(message.permissionRemainingMs);
+    }
+    if (message.open !== false) {
+      writer.uint32(56).bool(message.open);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.responderToken = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.position = SourcePosition.decode(reader, reader.uint32());
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.originalQuestion = reader.bytes();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.permissionRemainingMs = reader.int64() as bigint;
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.open = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionRequest>, I>>(base?: I): WorkSessionRequest {
+    return WorkSessionRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionRequest>, I>>(object: I): WorkSessionRequest {
+    const message = createBaseWorkSessionRequest();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.responderToken = object.responderToken ?? "";
+    message.position = (object.position !== undefined && object.position !== null)
+      ? SourcePosition.fromPartial(object.position)
+      : undefined;
+    message.kind = object.kind ?? 0;
+    message.originalQuestion = object.originalQuestion ?? new Uint8Array(0);
+    message.permissionRemainingMs =
+      (object.permissionRemainingMs !== undefined && object.permissionRemainingMs !== null)
+        ? BigInt(object.permissionRemainingMs)
+        : undefined;
+    message.open = object.open ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkSessionRequestAnswer(): WorkSessionRequestAnswer {
+  return { answer: undefined };
+}
+
+export const WorkSessionRequestAnswer: MessageFns<WorkSessionRequestAnswer> = {
+  encode(message: WorkSessionRequestAnswer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.answer !== undefined) {
+      writer.uint32(10).bytes(message.answer);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionRequestAnswer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionRequestAnswer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.answer = reader.bytes();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionRequestAnswer>, I>>(base?: I): WorkSessionRequestAnswer {
+    return WorkSessionRequestAnswer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionRequestAnswer>, I>>(object: I): WorkSessionRequestAnswer {
+    const message = createBaseWorkSessionRequestAnswer();
+    message.answer = object.answer ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionEnded(): WorkSessionEnded {
+  return { generation: undefined, outcome: 0 };
+}
+
+export const WorkSessionEnded: MessageFns<WorkSessionEnded> = {
+  encode(message: WorkSessionEnded, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.outcome !== 0) {
+      writer.uint32(16).int32(message.outcome);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionEnded {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionEnded();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.outcome = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionEnded>, I>>(base?: I): WorkSessionEnded {
+    return WorkSessionEnded.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionEnded>, I>>(object: I): WorkSessionEnded {
+    const message = createBaseWorkSessionEnded();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.outcome = object.outcome ?? 0;
     return message;
   },
 };

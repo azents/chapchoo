@@ -112,6 +112,7 @@ pub(super) async fn entry(
             target,
             voice_context_version: 0,
             input_epoch: OwnerInputEpoch::Legacy,
+            work_sessions: false,
             prepared,
             credential,
             calls,

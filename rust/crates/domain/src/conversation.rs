@@ -2,6 +2,8 @@
 
 use std::{fmt, path::Path};
 
+pub const ACTION_PERMISSION_WINDOW_MS: i64 = 180_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Invalid conversation value")]
 pub struct InvalidConversationValue;

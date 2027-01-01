@@ -30,6 +30,7 @@ macro_rules! verify_migration {
         let native_facts = "SELECT CAST(count(*) AS BIGINT) AS n FROM conversation_input_preparation";
         let facts = diesel::sql_query(native_facts).get_result::<Count>(connection)?.n;
         retire_synthetic_request_keys(connection)?;
+        assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000073");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000072");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000071");
         assert_eq!(connection.revert_last_migration($migrations)?.to_string(), "00000000000070");

@@ -22,6 +22,7 @@ struct Ingress {
     task_inputs: SyncMutex<std::collections::BTreeSet<String>>,
     signaling: Arc<SyncMutex<super::voice_signal::Gate>>,
     captions: SyncMutex<Option<CaptionFeed>>,
+    worker: bool,
 }
 
 type ActiveThreadRoutes = BTreeMap<String, Weak<Ingress>>;
@@ -125,7 +126,13 @@ pub(in crate::runtime) struct Connection {
     permissions: PermissionAuthority,
 }
 
-struct InitializedConnection(Connection);
+struct AppServerSocket {
+    client: Arc<wire::Client>,
+    routes: Arc<ThreadRoutes>,
+    permissions: PermissionAuthority,
+}
+
+pub(in crate::runtime) struct InitializedConnection(AppServerSocket);
 
 #[derive(Clone, Copy)]
 enum PermissionAuthority {
@@ -152,23 +159,15 @@ impl Connection {
         observations: Arc<Observations>,
     ) -> (Self, impl Future<Output = Result<(), Error>>) {
         let ingress = Arc::new(Ingress::new(capture, observations));
-        let routes = Arc::new(ThreadRoutes::new());
-        let receive = routes.clone();
-        let route_driver = RouteDriver(routes.clone());
-        let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
-            receive.record(raw, frame)
-        });
+        let (socket, driver) = AppServerSocket::connect(read, write, done);
         (
             Self {
-                client: Arc::new(client),
-                routes,
+                client: socket.client,
+                routes: socket.routes,
                 ingress,
-                permissions: PermissionAuthority::Hosted,
+                permissions: socket.permissions,
             },
-            async move {
-                let _routes = route_driver;
-                driver.await
-            },
+            driver,
         )
     }
 
@@ -193,13 +192,96 @@ impl Connection {
             .await
     }
 
-    async fn initialize(self, initial_key: Option<&str>) -> Result<InitializedConnection, Error> {
+    pub(in crate::runtime) async fn initialize(
+        self,
+        initial_key: Option<&str>,
+    ) -> Result<InitializedConnection, Error> {
         initialize(&self.client, initial_key).await?;
-        Ok(InitializedConnection(self))
+        Ok(InitializedConnection(AppServerSocket {
+            client: self.client,
+            routes: self.routes,
+            permissions: self.permissions,
+        }))
+    }
+}
+
+impl AppServerSocket {
+    fn connect(
+        read: impl AsyncRead + Unpin,
+        write: impl AsyncWrite + Unpin,
+        done: CancellationToken,
+    ) -> (Self, impl Future<Output = Result<(), Error>>) {
+        let routes = Arc::new(ThreadRoutes::new());
+        let receive = routes.clone();
+        let lifetime = RouteDriver(routes.clone());
+        let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
+            receive.record(raw, frame)
+        });
+        (
+            Self {
+                client: Arc::new(client),
+                routes,
+                permissions: PermissionAuthority::Hosted,
+            },
+            async move {
+                let _routes = lifetime;
+                driver.await
+            },
+        )
     }
 }
 
 impl InitializedConnection {
+    pub(in crate::runtime) fn connect_worker<'key, R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+        read: R,
+        write: W,
+        done: CancellationToken,
+        initial_key: Option<&'key str>,
+        native_permissions: bool,
+    ) -> (
+        impl Future<Output = Result<Self, Error>> + use<'key, R, W>,
+        impl Future<Output = Result<(), Error>> + use<R, W>,
+    ) {
+        let (socket, driver) = AppServerSocket::connect(read, write, done);
+        #[cfg(target_os = "macos")]
+        let socket = if native_permissions {
+            AppServerSocket {
+                permissions: PermissionAuthority::Native,
+                ..socket
+            }
+        } else {
+            socket
+        };
+        #[cfg(not(target_os = "macos"))]
+        let _ = native_permissions;
+        let ready = async move {
+            initialize(&socket.client, initial_key).await?;
+            Ok(Self(socket))
+        };
+        (ready, driver)
+    }
+
+    pub(in crate::runtime) async fn open_work_session(
+        &self,
+        cwd: &Path,
+        context: &NativeContext,
+        declarations: &[&NativeMcpDeclaration],
+        capture: CaptureLog,
+        observations: Arc<Observations>,
+    ) -> Result<LiveThread, Error> {
+        self.open(
+            cwd,
+            context,
+            declarations,
+            Arc::new(Ingress {
+                worker: true,
+                ..Ingress::new(capture, observations)
+            }),
+            false,
+        )
+        .await
+    }
+
     async fn open(
         &self,
         cwd: &Path,
@@ -209,8 +291,10 @@ impl InitializedConnection {
         empty_scope: bool,
     ) -> Result<LiveThread, Error> {
         let connection = Connection {
+            client: self.0.client.clone(),
+            routes: self.0.routes.clone(),
             ingress,
-            ..self.0.clone()
+            permissions: self.0.permissions,
         };
         let existing = match context {
             NativeContext::New => None,
@@ -313,6 +397,7 @@ impl Ingress {
             task_inputs: SyncMutex::default(),
             signaling: Arc::new(SyncMutex::default()),
             captions: SyncMutex::default(),
+            worker: false,
         }
     }
 
@@ -412,6 +497,7 @@ impl Ingress {
                         position.clone(),
                         turn,
                         details,
+                        self.worker,
                     );
                     (RequestKind::Permission(approval), reply)
                 } else {
@@ -938,6 +1024,15 @@ impl LiveThread {
         Ok(())
     }
 
+    pub(in crate::runtime) async fn interrupt_work_session(&self, turn: &str) -> Result<(), Error> {
+        let receipt = self.thread().interrupt(turn)?;
+        match tokio::time::timeout(Duration::from_secs(2), receipt.receive()).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(wire::CallFailure::Rejected(_))) => Err(Error::NotAdmitted),
+            _ => Err(Error::DeliveryUncertain),
+        }
+    }
+
     pub(in crate::runtime) async fn close(&self) {
         let ingress = &self.connection.ingress;
         if let Ok(Some(receipt)) = ingress
@@ -975,6 +1070,25 @@ impl LiveThread {
                 })
                 .collect())
         })
+    }
+
+    pub(in crate::runtime) fn permission_remaining_ms(
+        &self,
+        id: &str,
+        position: &chapchoo_domain::SourcePosition,
+    ) -> Result<Option<i64>, Error> {
+        let requests = self
+            .connection
+            .ingress
+            .requests
+            .lock()
+            .map_err(|_| Error::Protocol)?;
+        Ok(requests.get(id).and_then(|pending| match &pending.kind {
+            RequestKind::Permission(approval) if &pending.position == position => {
+                approval.permission_remaining_ms()
+            }
+            _ => None,
+        }))
     }
 
     pub(in crate::runtime) fn respond(

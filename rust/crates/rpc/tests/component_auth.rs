@@ -87,6 +87,7 @@ async fn open_connector(
                     session_id: session_id.into(),
                     voice_context_version: 0,
                     independent_input_version: 0,
+                    work_session_version: 0,
                 },
             )),
         })

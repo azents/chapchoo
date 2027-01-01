@@ -22,7 +22,11 @@ pub use conversations::{
     ConversationResultReference, IndependentAttachmentInsertion, IndependentInputKey,
     IndependentInputParent, InputAdmissionPolicy, OwnerInputEpoch,
 };
-pub use conversations::{DEFAULT_WORK_SESSION_LIMIT, WorkSessionAssignment, WorkSessionSummary};
+pub use conversations::{
+    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope,
+    WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionSummary,
+    WorkSessionTerminal,
+};
 pub use conversations::{QueuedInputCursor, QueuedInputEntry};
 mod creation_results;
 mod delivery;
@@ -87,8 +91,8 @@ pub use computers::{
     ServerAgentCreation, UpdateAgentProfile,
 };
 pub use connector_keys::{
-    ConnectorIdentity, ConnectorSessionDraft, ConnectorSessionResult, ConnectorSource,
-    MacExecutionRequest,
+    ConnectorCapabilities, ConnectorIdentity, ConnectorSessionDraft, ConnectorSessionResult,
+    ConnectorSource, MacExecutionRequest,
 };
 pub use conversations::{
     AcceptConversationAnswer, AcceptConversationInput, AcceptConversationStop,

@@ -77,6 +77,7 @@ struct Connection {
     target: Target,
     voice_context_version: u32,
     input_epoch: OwnerInputEpoch,
+    work_sessions: bool,
     prepared: Arc<PreparedComponentConnection>,
     credential: SecretDigest,
     calls: Arc<ConnectionCalls>,
@@ -141,7 +142,13 @@ impl Inner {
         self.admit()?;
         let frame = connected(self, &entry.prepared)?;
         self.service
-            .admit_component_connection_with_input_epoch(&entry.prepared, entry.input_epoch)
+            .admit_component_connection_with_capabilities(
+                &entry.prepared,
+                chapchoo_service::ConnectorCapabilities {
+                    input_epoch: entry.input_epoch,
+                    work_sessions: entry.work_sessions,
+                },
+            )
             .await
             .map_err(status)?;
         #[cfg(test)]
@@ -976,6 +983,7 @@ impl wire::provider_connection_server::ProviderConnection for ProviderConnection
             target: Target::Provider(hello.provider_id),
             voice_context_version: 0,
             input_epoch: OwnerInputEpoch::Legacy,
+            work_sessions: false,
             policy: Some(ProviderPolicy {
                 native_scope,
                 connector_endpoint: hello.connector_endpoint,
@@ -1090,6 +1098,7 @@ impl wire::connector_connection_server::ConnectorConnection for ConnectorConnect
             } else {
                 OwnerInputEpoch::Legacy
             },
+            work_sessions: hello.work_session_version == 1,
             mount_sample_recorded: AtomicBool::new(false),
             policy: None,
             convergence: Arc::new(Semaphore::new(1)),

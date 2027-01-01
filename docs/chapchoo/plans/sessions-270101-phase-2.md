@@ -40,12 +40,23 @@ the phase checkpoint.
 
 ## Checkpoint
 
-Worker captures use separate, lock-protected directories and restore
-independently. The App Server ingress routes by native thread and tears down
-volatile voice state when the driver closes. A single initialized App Server
-link can open separate threads with separate captures and directories.
-Mac placement records every
-surviving process identity, while retaining the legacy shape for one child.
-Harness verification exercised these boundaries and the existing caption
-flow. Worker launch, capability negotiation, early-frame reconciliation,
-scoped approvals and stop remain to be connected through the Connector.
+The Connector reserves capacity before admitting a native start. A reservation
+can expire before admission. Once admitted, its generation cannot issue
+another start. A replacement stream needs the same authenticated executor
+and the original generation, thread and capture to take over an observed
+worker. A pending start retains its original physical launch binding.
+
+Compatible Codex work shares a process outside main Chat. Each worker owns
+its capture and routes operations by native thread and observed turn. The
+Mac process catalogue tracks all surviving process identities and reads the
+legacy shape. Stopping a worker preserves its siblings.
+
+The separate transcript receives ordered display records and keeps replay
+receipts. Private tool payloads stay out of the transcript. Worker permission
+requests retain the original responder and occurrence. The native deadline
+runs even without a Control stream, and an immutable answer can return to
+the same responder after a lost RPC reply.
+
+The Connector advertises no Work Session support at this checkpoint. Later
+phases connect delegation tools, the private inbox, recovery and owner views
+before enabling the capability.
