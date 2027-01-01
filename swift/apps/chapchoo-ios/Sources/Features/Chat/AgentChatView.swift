@@ -26,6 +26,7 @@ struct AgentChatView: View {
   @State private var receiptFrames = ReceiptFrames()
   @State private var gestureHead: Int64?
   @State private var jumpRequested = false
+  @State private var transcriptEnd = UUID().uuidString
   @State private var composerHeight: CGFloat = 0
   private let composerBottomSpacing: CGFloat = 6
   @State private var details = false
@@ -597,6 +598,12 @@ struct AgentChatView: View {
             .chatColumn(alignment: .leading)
             .transcriptArrival(previous?.questions.contains(item.id) == false)
         }
+        // The lazy stack can still estimate its bottom at the previous reply.
+        // Make the composer clearance an explicit target after every row.
+        Color.clear
+          .frame(height: bottomInset)
+          .id(transcriptEnd)
+          .accessibilityHidden(true)
       }
       .scrollTargetLayout()
       .overlay(alignment: .top) {
@@ -610,7 +617,6 @@ struct AgentChatView: View {
         }
       }
       .padding(.top, ChapchooTheme.contentPadding)
-      .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
       .onPreferenceChange(ReceiptFramePreference.self) { frames in
         receiptFrames.items = frames
         positionOpeningMessage()
@@ -705,7 +711,7 @@ struct AgentChatView: View {
           pendingVisit = false
           gestureHead = nil
           jumpRequested = true
-          withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow() }
+          withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow(endID: transcriptEnd) }
           observeReadableMessages()
         } label: {
           HStack(spacing: 6) {

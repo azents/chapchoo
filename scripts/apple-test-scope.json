@@ -111,8 +111,8 @@
   },
   "swift/apps/chapchoo-ios/UITests/ConnectedChatTests.swift": {
     "tests": 1,
-    "lines": 1118,
-    "reason": "XCTest checks the iOS status and transcript geometry, history navigation, and connected Chat recovery using the versioned owner RPC fixture. The simulator checks automatic page loading against the measured SwiftUI viewport and the visible unread marker."
+    "lines": 1123,
+    "reason": "XCTest checks the iOS status, history navigation, and connected Chat recovery. The simulator verifies automatic page loading, the unread marker and the latest reply clearing the composer after a jump across lazy pages."
   },
   "swift/apps/chapchoo-ios/UITests/ServerEntryTests.swift": {
     "tests": 2,

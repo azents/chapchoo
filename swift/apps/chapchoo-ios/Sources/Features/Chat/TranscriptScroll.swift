@@ -17,10 +17,14 @@ struct TranscriptScroll {
     following ? nil : position.viewID(type: String.self)
   }
 
-  mutating func follow() {
+  mutating func follow(endID: String? = nil) {
     following = true
     unseen = false
-    position.scrollTo(edge: .bottom)
+    if let endID {
+      position.scrollTo(id: endID, anchor: .bottom)
+    } else {
+      position.scrollTo(edge: .bottom)
+    }
   }
 
   mutating func beginReading() {
