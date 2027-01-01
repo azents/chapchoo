@@ -1,16 +1,21 @@
 //! Owns delegated work separately from main Chat and the Connector stream.
 
 use super::*;
+mod inbox;
+mod reports;
 use chapchoo_domain::ConversationText;
 use chapchoo_harness::{
     InteractiveRequest, NativeAnswerOperation, NativeWorkerGroup, NativeWorkerSession,
 };
+use reports::Reporter;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
 pub(in crate::connector) const PROTOCOL_VERSION: u32 = 0;
 
 pub(super) struct WorkSessions {
+    native: NativeHandle,
+    inbox: JoinSet<Result<(), AppError>>,
     state: Arc<tokio::sync::Mutex<State>>,
     tick: JoinSet<Result<(), AppError>>,
 }
@@ -24,6 +29,7 @@ struct State {
 struct Running {
     generation: captured::WorkSessionGeneration,
     session: NativeWorkerSession,
+    reporter: Reporter,
     turn: Option<String>,
     initial_prompt: Option<ConversationText>,
     thread_registered: bool,
@@ -39,6 +45,8 @@ struct Running {
 impl WorkSessions {
     pub(super) fn new(native: NativeHandle) -> Self {
         Self {
+            native: native.clone(),
+            inbox: JoinSet::new(),
             state: Arc::new(tokio::sync::Mutex::new(State {
                 native,
                 group: None,
@@ -55,6 +63,20 @@ impl WorkSessions {
         credential: &BearerSecret,
         route: chapchoo_harness::ContinuationRoute,
     ) -> Result<(), AppError> {
+        while let Some(completed) = self.inbox.try_join_next() {
+            if completed?.is_err() {
+                tracing::debug!("Private work session inbox remains available");
+            }
+        }
+        if self.inbox.is_empty() && route.is_open() {
+            let native = self.native.clone();
+            let channel = channel.clone();
+            let source = source.clone();
+            let route = route.clone();
+            let key = BearerSecret::parse(credential.expose().to_owned())?;
+            self.inbox
+                .spawn(async move { inbox::deliver(native, channel, source, &key, route).await });
+        }
         while let Some(completed) = self.tick.try_join_next() {
             if completed?.is_err() {
                 tracing::debug!(
@@ -79,6 +101,11 @@ impl WorkSessions {
     pub(super) async fn finish(&mut self) -> Result<(), AppError> {
         let mut result = Ok(());
         while let Some(completed) = self.tick.join_next().await {
+            if let Err(error) = completed {
+                result = crate::completion::complete(result, Err(error.into()));
+            }
+        }
+        while let Some(completed) = self.inbox.join_next().await {
             if let Err(error) = completed {
                 result = crate::completion::complete(result, Err(error.into()));
             }
@@ -143,11 +170,26 @@ impl State {
             route: Some(scope),
             generation_id: reservation.generation_id,
         };
-        let prompt = assignment_text(
-            &reservation.title,
-            &reservation.goal,
-            reservation.handover.as_deref(),
-        )?;
+        let retained = reservation
+            .resume_target
+            .as_ref()
+            .map(|target| {
+                chapchoo_domain::NativeConversationId::parse(target.native_session_id.clone())
+            })
+            .transpose()?;
+        let cursor = reservation
+            .resume_position
+            .map(super::domain_position)
+            .transpose()?;
+        let prompt = if retained.is_none() {
+            Some(assignment_text(
+                &reservation.title,
+                &reservation.goal,
+                reservation.handover.as_deref(),
+            )?)
+        } else {
+            None
+        };
         let preflight = if self.group.is_none() {
             let prepared = self.native.prepare_worker(owner.clone()).await?;
             let provider = super::super::authentication::Authentication::for_applied(
@@ -157,6 +199,8 @@ impl State {
         } else {
             None
         };
+        let (reporter, report_tool) =
+            Reporter::start(client.clone(), generation.clone(), key).await?;
         if !route.is_open() {
             return Ok(());
         }
@@ -189,8 +233,8 @@ impl State {
                     &owner,
                     &reservation.session_id,
                     reservation.requested_directory.as_deref(),
-                    None,
-                    &[],
+                    retained,
+                    &[&report_tool],
                 )
                 .await
         }
@@ -210,16 +254,30 @@ impl State {
                 return Ok(());
             }
         };
+        if let Some(expected) = reservation.resume_target {
+            let target = wire_target(&session)?;
+            if target != expected {
+                report_terminal(
+                    &mut client,
+                    generation,
+                    captured::WorkSessionTerminal::Failed,
+                    key,
+                )
+                .await?;
+                return Ok(());
+            }
+        }
         self.active.insert(
             reservation.session_id,
             Running {
                 generation,
                 session,
+                reporter,
                 turn: None,
-                initial_prompt: Some(prompt),
+                initial_prompt: prompt,
                 thread_registered: false,
                 send_attempted: false,
-                cursor: None,
+                cursor,
                 responders: BTreeSet::new(),
                 outcome: None,
                 outcome_reported: false,
@@ -244,7 +302,10 @@ impl State {
                 tracing::debug!("Continuity of the work session could not be established");
                 continue;
             }
-            if worker.initial_prompt.is_some() && worker.start(client, key, route).await.is_err() {
+            worker.reporter.refresh(client, &worker.generation)?;
+            if (!worker.thread_registered || worker.initial_prompt.is_some())
+                && worker.start(client, key, route).await.is_err()
+            {
                 tracing::debug!("Work session will resume before its first prompt");
                 continue;
             }
@@ -277,6 +338,18 @@ impl State {
                     .is_err()
             {
                 tracing::debug!("Work session requests will reconcile from the live responder");
+            }
+            if worker.outcome.is_none()
+                && !worker.stop_requested
+                && route.is_open()
+                && worker
+                    .synchronize_instruction(client, key, route)
+                    .await
+                    .is_err()
+            {
+                tracing::debug!(
+                    "Work session instructions will be reconciled with the current turn"
+                );
             }
             if worker.session.is_closed() && worker.outcome.is_none() {
                 worker.outcome = Some(captured::WorkSessionTerminal::Uncertain);
@@ -373,6 +446,67 @@ impl Running {
                 _ => self.outcome = Some(captured::WorkSessionTerminal::Uncertain),
             }
         }
+        Ok(())
+    }
+
+    async fn synchronize_instruction(
+        &mut self,
+        client: &mut ConnectorCaptureClient<Channel>,
+        key: &BearerSecret,
+        route: &chapchoo_harness::ContinuationRoute,
+    ) -> Result<(), AppError> {
+        let Some(instruction) = client
+            .claim_work_instruction(request(self.generation.clone(), key)?)
+            .await?
+            .into_inner()
+            .instruction
+        else {
+            return Ok(());
+        };
+        let author = if instruction.author_is_owner {
+            "Owner instruction"
+        } else {
+            "Main Agent instruction"
+        };
+        let text = ConversationText::parse(format!("{author}\n\n{}", instruction.text))?;
+        let marker = format!(
+            "{}{}",
+            chapchoo_domain::WORK_INSTRUCTION_INSERTION_PREFIX,
+            instruction.id
+        );
+        let outcome = if route.is_open()
+            && !stop_requested(client, key, &self.generation)
+                .await
+                .unwrap_or(true)
+        {
+            self.send_attempted = true;
+            match self
+                .session
+                .apply_instruction(self.turn.as_deref(), &marker, &text)
+                .await
+            {
+                Ok(turn) => {
+                    self.turn = Some(turn);
+                    captured::WorkInboxOutcome::Inserted
+                }
+                Err(chapchoo_harness::Error::NotAdmitted) => {
+                    captured::WorkInboxOutcome::HeldBeforeInsertion
+                }
+                Err(_) => captured::WorkInboxOutcome::Uncertain,
+            }
+        } else {
+            captured::WorkInboxOutcome::HeldBeforeInsertion
+        };
+        client
+            .settle_work_instruction(request(
+                captured::WorkInstructionSettlement {
+                    generation: Some(self.generation.clone()),
+                    instruction_id: instruction.id,
+                    outcome: outcome as i32,
+                },
+                key,
+            )?)
+            .await?;
         Ok(())
     }
 
@@ -628,7 +762,7 @@ fn assignment_text(
         prompt.push_str("\n\nHandover from your Agent\n");
         prompt.push_str(handover);
     }
-    prompt.push_str("\n\nContinue this assignment in this session. The owner may give you direct instructions. Prioritize them over conflicting instructions from the Agent.");
+    prompt.push_str("\n\nContinue this assignment in this session. Send private progress, questions, results or failures to your Agent using the chapchoo_work report tool. The owner may give you direct instructions. Prioritize them over conflicting instructions from the Agent.");
     Ok(ConversationText::parse(prompt)?)
 }
 

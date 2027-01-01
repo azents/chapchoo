@@ -44,6 +44,7 @@ impl<'a> Prepared<'a> {
                 .iter()
                 .map(|server| {
                     let builtin = server.name == "chapchoo";
+                    let reports = server.name == "chapchoo_work";
                     (
                         server.name,
                         Server {
@@ -51,12 +52,13 @@ impl<'a> Prepared<'a> {
                             http_headers: Headers {
                                 authorization: server.authorization.as_str(),
                             },
-                            required: builtin,
+                            required: builtin || reports,
                             default_tools_approval_mode: "prompt",
                             tools: if builtin {
                                 ["send", "hang_up"]
                                     .into_iter()
                                     .chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS)
+                                    .chain(chapchoo_domain::DELEGATED_WORK_TOOLS)
                                     .map(|name| {
                                         (
                                             name,
@@ -75,7 +77,11 @@ impl<'a> Prepared<'a> {
                                         (
                                             name.as_str(),
                                             ToolApproval {
-                                                approval_mode: "prompt",
+                                                approval_mode: if reports {
+                                                    "approve"
+                                                } else {
+                                                    "prompt"
+                                                },
                                             },
                                         )
                                     })

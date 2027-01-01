@@ -396,10 +396,35 @@ impl Store {
                 .bind::<IdentitySql,_>(id).bind::<Text,_>(pair.snapshot.as_str()).bind::<BigInt,_>(pair.position.ordinal())
                 .bind::<Text,_>(pair.position.occurrence().as_str()).bind::<Binary,_>(&pair.raw).bind::<Binary,_>(&pair.normalized)
                 .execute(connection).await?;
-            if let Some(input) = super::task_dispatch::TaskInsertion::from_captured(&pair.raw) {
-                super::task_dispatch::attribute_task_input!(connection, dialect, id, pair, input);
-            } else if let Some(failure) = super::task_dispatch::TaskTurnFailure::from_captured(&pair.raw) {
-                super::task_dispatch::attribute_task_failure!(connection, dialect, id, pair, failure);
+            use super::task_dispatch::CapturedInsertion;
+            match CapturedInsertion::from_captured(&pair.raw) {
+                Some(CapturedInsertion::Task(input)) => {
+                    super::task_dispatch::attribute_task_input!(connection, dialect, id, pair, input);
+                }
+                Some(CapturedInsertion::WorkInbox { notice, attempt, native })
+                    if row.native_session_id.as_deref() == Some(native.as_str()) =>
+                {
+                    diesel::sql_query(dialect.query(
+                        "UPDATE work_session_inbox SET state='DELIVERED'
+                         WHERE id=? AND receiver_attempt_id=? AND receiver_snapshot_id=?
+                           AND state IN ('POSSIBLE','UNCERTAIN') AND session_id IN (
+                             SELECT s.id FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                             WHERE a.agent_id=?
+                           )",
+                    ))
+                    .bind::<IdentitySql, _>(notice)
+                    .bind::<IdentitySql, _>(attempt)
+                    .bind::<Text, _>(pair.snapshot.as_str())
+                    .bind::<IdentitySql, _>(row.agent_id)
+                    .execute(connection)
+                    .await?;
+                }
+                Some(CapturedInsertion::WorkInbox { .. } | CapturedInsertion::WorkInstruction { .. }) => {}
+                None => {
+                    if let Some(failure) = super::task_dispatch::TaskTurnFailure::from_captured(&pair.raw) {
+                        super::task_dispatch::attribute_task_failure!(connection, dialect, id, pair, failure);
+                    }
+                }
             }
             project_records!(connection, dialect, id, pair.snapshot, pair.position.ordinal(), records);
             diesel::sql_query(

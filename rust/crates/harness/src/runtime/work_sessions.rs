@@ -289,6 +289,17 @@ impl NativeWorkerSession {
         Ok(receipt.turn)
     }
 
+    pub async fn apply_instruction(
+        &self,
+        turn: Option<&str>,
+        marker: &str,
+        text: &ConversationText,
+    ) -> Result<String, Error> {
+        self.thread
+            .apply_work_instruction(turn, marker, text)?
+            .await
+    }
+
     pub fn pending(&self) -> Result<Vec<InteractiveRequest>, Error> {
         self.thread.pending()
     }

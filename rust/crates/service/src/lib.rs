@@ -155,8 +155,9 @@ pub use chapchoo_persistence::{
 };
 pub use chapchoo_persistence::{TaskReview, TaskReviewDecision};
 pub use chapchoo_persistence::{
-    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionRoute,
-    WorkSessionTerminal,
+    WorkInboxNotice, WorkInboxOutcome, WorkInstruction, WorkInstructionDraft, WorkRecoveryDraft,
+    WorkReport, WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope,
+    WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionTerminal,
 };
 pub use computers::{
     ComputerPolicy, ComputersService, GitHubAppDeviceState, GitHubAppDeviceView,

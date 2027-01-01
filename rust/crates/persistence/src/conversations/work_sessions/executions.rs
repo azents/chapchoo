@@ -26,6 +26,7 @@ pub struct ReservedWorkSession {
     pub goal: String,
     pub handover: Option<String>,
     pub requested_directory: Option<String>,
+    pub resume: Option<(crate::ConversationDeliveryTarget, Option<SourcePosition>)>,
 }
 
 impl fmt::Debug for ReservedWorkSession {
@@ -73,6 +74,10 @@ struct PendingStart {
     handover: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
     requested_directory: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    previous_thread: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    previous_snapshot: Option<String>,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -103,6 +108,14 @@ struct CaptureReceipt {
     occurrence: String,
     #[diesel(sql_type = Binary)]
     fingerprint: Vec<u8>,
+}
+
+#[derive(diesel::QueryableByName)]
+struct WorkCaptureCursor {
+    #[diesel(sql_type = BigInt)]
+    ordinal: i64,
+    #[diesel(sql_type = Text)]
+    occurrence: String,
 }
 
 macro_rules! checked_route {
@@ -147,7 +160,16 @@ macro_rules! checked_generation {
     }};
 }
 
+mod inspect;
+pub use inspect::WorkSessionOverview;
+mod inbox;
+pub use inbox::{WorkInboxNotice, WorkInboxOutcome, WorkReport, WorkReportKind};
+mod instructions;
+pub use instructions::{WorkInstruction, WorkInstructionDraft};
+mod recovery;
+pub use recovery::WorkRecoveryDraft;
 mod requests;
+mod stop;
 pub use requests::{WorkRequestObservation, WorkRequestOwnerScope};
 
 impl Store {
@@ -197,12 +219,20 @@ impl Store {
                 return Ok(None);
             }
             let eligible = diesel::sql_query(dialect.query(
-                "SELECT s.id,a.task_id,s.title,s.goal,s.handover,s.requested_directory
+                "SELECT s.id,a.task_id,s.title,s.goal,s.handover,s.requested_directory,
+                   prior_execution.thread_id AS previous_thread,prior_execution.snapshot_id AS previous_snapshot
                  FROM work_sessions s
                  JOIN work_session_assignments a ON a.id=s.assignment_id
                  JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
-                 WHERE a.agent_id=? AND t.state='ACTIVE'
-                   AND NOT EXISTS (SELECT 1 FROM work_session_executions e WHERE e.session_id=s.id)
+                 LEFT JOIN work_session_executions prior_execution ON prior_execution.id=(
+                   SELECT e.id FROM work_session_executions e WHERE e.session_id=s.id
+                   ORDER BY e.lease_until DESC,e.id DESC LIMIT 1
+                 )
+                 WHERE a.agent_id=? AND t.state='ACTIVE' AND s.starts_stopped_at IS NULL
+                   AND (prior_execution.id IS NULL OR (
+                     prior_execution.state IN ('FINISHED','STOPPED','FAILED') AND prior_execution.thread_id IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM work_session_instructions w WHERE w.session_id=s.id AND w.state='PENDING')
+                   ))
                  ORDER BY a.arrival,s.id LIMIT 1",
             ))
             .bind::<IdentitySql, _>(agent)
@@ -210,6 +240,31 @@ impl Store {
             .await
             .optional()?;
             let Some(eligible) = eligible else { return Ok(None) };
+            let resume = match (eligible.previous_thread, eligible.previous_snapshot) {
+                (Some(thread), Some(snapshot)) => {
+                    let cursor = diesel::sql_query(dialect.query(
+                        "SELECT ordinal,occurrence FROM work_session_capture_events
+                         WHERE session_id=? AND snapshot_id=? ORDER BY ordinal DESC LIMIT 1",
+                    ))
+                    .bind::<IdentitySql, _>(eligible.id)
+                    .bind::<Text, _>(&snapshot)
+                    .get_result::<WorkCaptureCursor>(connection)
+                    .await
+                    .optional()?
+                    .map(|cursor| {
+                        let occurrence = EventOccurrenceId::parse(cursor.occurrence).map_err(|_| StoreError::Integrity)?;
+                        SourcePosition::new(cursor.ordinal, occurrence).map_err(|_| StoreError::Integrity)
+                    })
+                    .transpose()?;
+                    let target = crate::ConversationDeliveryTarget {
+                        snapshot: SnapshotId::parse(snapshot).map_err(|_| StoreError::Integrity)?,
+                        native_session: NativeConversationId::parse(thread).map_err(|_| StoreError::Integrity)?,
+                    };
+                    Some((target, cursor))
+                }
+                (None, None) => None,
+                _ => return Err(StoreError::Integrity),
+            };
             let generation = EntityId::generate(now)?;
             let deadline = now.checked_add(RESERVATION_MS).ok_or(StoreError::Integrity)?;
             diesel::sql_query(dialect.query(
@@ -232,6 +287,7 @@ impl Store {
                 goal: eligible.goal,
                 handover: eligible.handover,
                 requested_directory: eligible.requested_directory,
+                resume,
             }))
         })
     }
@@ -380,6 +436,50 @@ impl Store {
                 .bind::<IdentitySql, _>(generation)
                 .execute(connection)
                 .await?;
+            diesel::sql_query(dialect.query(
+                "UPDATE work_session_instructions SET state='UNCERTAIN'
+                 WHERE generation_id=? AND state='POSSIBLE'",
+            ))
+            .bind::<IdentitySql, _>(generation)
+            .execute(connection)
+            .await?;
+            if outcome == WorkSessionTerminal::Finished && stored.stop_requested_at.is_none() {
+                diesel::sql_query(dialect.query(
+                    "UPDATE work_session_assignments SET recovery_consumed=FALSE
+                     WHERE id=(SELECT s.assignment_id FROM work_sessions s WHERE s.id=?)
+                       AND EXISTS (SELECT 1 FROM work_session_inbox i
+                         WHERE i.report_generation_id=? AND i.kind='RESULT' AND i.source_event_id LIKE 'report:%')",
+                ))
+                .bind::<IdentitySql, _>(stored.session_id)
+                .bind::<IdentitySql, _>(generation)
+                .execute(connection)
+                .await?;
+            }
+            if matches!(outcome, WorkSessionTerminal::Failed | WorkSessionTerminal::Uncertain)
+                && stored.stop_requested_at.is_none()
+            {
+                let (event, body) = if outcome == WorkSessionTerminal::Failed {
+                    ("terminal-failed", "The work session ended abnormally. Review its retained activity before deciding how to continue.")
+                } else {
+                    ("terminal-uncertain", "The work session outcome is unconfirmed. Check its last evidence before repeating any action.")
+                };
+                let now = crate::directory::database_now!(connection, dialect);
+                let inbox = EntityId::generate(now)?;
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO work_session_inbox
+                     (id,session_id,report_generation_id,source_event_id,kind,body,state,accepted_at)
+                     VALUES (?,?,?,?,'FAILURE',?,'PENDING',?)
+                     ON CONFLICT(report_generation_id,source_event_id) DO NOTHING",
+                ))
+                .bind::<IdentitySql, _>(inbox)
+                .bind::<IdentitySql, _>(stored.session_id)
+                .bind::<IdentitySql, _>(generation)
+                .bind::<Text, _>(event)
+                .bind::<Text, _>(body)
+                .bind::<BigInt, _>(now)
+                .execute(connection)
+                .await?;
+            }
             events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
             Ok(())
         })
@@ -433,6 +533,28 @@ impl Store {
             ))
             .bind::<BigInt, _>(accepted_at)
             .bind::<IdentitySql, _>(generation)
+            .execute(connection)
+            .await?;
+            diesel::sql_query(dialect.query(
+                "UPDATE work_sessions SET starts_stopped_at=COALESCE(starts_stopped_at,?) WHERE id=?",
+            ))
+            .bind::<BigInt, _>(accepted_at)
+            .bind::<IdentitySql, _>(session)
+            .execute(connection)
+            .await?;
+            diesel::sql_query(dialect.query(
+                "UPDATE work_session_instructions SET state=CASE WHEN state='POSSIBLE' THEN 'UNCERTAIN' ELSE 'STOPPED' END
+                 WHERE session_id=? AND state IN ('PENDING','POSSIBLE')",
+            ))
+            .bind::<IdentitySql, _>(session)
+            .execute(connection)
+            .await?;
+            diesel::sql_query(dialect.query(
+                "UPDATE work_session_inbox SET reservation_until=NULL,
+                 state=CASE WHEN state='POSSIBLE' THEN 'UNCERTAIN' ELSE 'STOPPED' END
+                 WHERE session_id=? AND state IN ('PENDING','RESERVED','POSSIBLE')",
+            ))
+            .bind::<IdentitySql, _>(session)
             .execute(connection)
             .await?;
             events.push(chapchoo_changes::Change::Agent(scope.agent_id.to_owned()));
@@ -534,6 +656,20 @@ impl Store {
             .bind::<Binary, _>(&records)
             .execute(connection)
             .await?;
+            if let Some(super::super::task_dispatch::CapturedInsertion::WorkInstruction { instruction, native: thread }) =
+                super::super::task_dispatch::CapturedInsertion::from_captured(&pair.raw)
+                && thread == native.as_str()
+            {
+                diesel::sql_query(dialect.query(
+                    "UPDATE work_session_instructions SET state='DELIVERED'
+                     WHERE id=? AND session_id=? AND generation_id=? AND state IN ('POSSIBLE','UNCERTAIN')",
+                ))
+                .bind::<IdentitySql, _>(instruction)
+                .bind::<IdentitySql, _>(stored.session_id)
+                .bind::<IdentitySql, _>(generation)
+                .execute(connection)
+                .await?;
+            }
             if !display.is_empty() {
                 events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
             }

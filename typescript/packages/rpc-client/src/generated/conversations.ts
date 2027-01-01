@@ -183,6 +183,23 @@ export enum WorkSessionTerminal {
   UNRECOGNIZED = -1,
 }
 
+export enum WorkSessionReportKind {
+  WORK_SESSION_REPORT_KIND_UNSPECIFIED = 0,
+  WORK_SESSION_REPORT_KIND_PROGRESS = 1,
+  WORK_SESSION_REPORT_KIND_QUESTION = 2,
+  WORK_SESSION_REPORT_KIND_RESULT = 3,
+  WORK_SESSION_REPORT_KIND_FAILURE = 4,
+  UNRECOGNIZED = -1,
+}
+
+export enum WorkInboxOutcome {
+  WORK_INBOX_OUTCOME_UNSPECIFIED = 0,
+  WORK_INBOX_OUTCOME_INSERTED = 1,
+  WORK_INBOX_OUTCOME_HELD_BEFORE_INSERTION = 2,
+  WORK_INBOX_OUTCOME_UNCERTAIN = 3,
+  UNRECOGNIZED = -1,
+}
+
 export enum CaptureStatus {
   CAPTURE_STATUS_UNSPECIFIED = 0,
   CAPTURE_STATUS_NOT_STARTED = 1,
@@ -1038,6 +1055,8 @@ export interface WorkSessionStart {
   goal: string;
   handover?: string | undefined;
   requestedDirectory?: string | undefined;
+  resumeTarget: NativeTarget | undefined;
+  resumePosition: SourcePosition | undefined;
 }
 
 export interface WorkSessionGeneration {
@@ -1074,6 +1093,22 @@ export interface WorkSessionStopStatus {
   requested: boolean;
 }
 
+export interface OptionalWorkInstruction {
+  instruction: WorkInstruction | undefined;
+}
+
+export interface WorkInstruction {
+  id: string;
+  text: string;
+  authorIsOwner: boolean;
+}
+
+export interface WorkInstructionSettlement {
+  generation: WorkSessionGeneration | undefined;
+  instructionId: string;
+  outcome: WorkInboxOutcome;
+}
+
 export interface WorkSessionRequest {
   generation: WorkSessionGeneration | undefined;
   responderToken: string;
@@ -1086,6 +1121,51 @@ export interface WorkSessionRequest {
 
 export interface WorkSessionRequestAnswer {
   answer?: Buffer | undefined;
+}
+
+export interface WorkSessionReport {
+  generation: WorkSessionGeneration | undefined;
+  sourceEventId: string;
+  kind: WorkSessionReportKind;
+  body: string;
+}
+
+export interface WorkSessionReportReceipt {
+  inboxId: string;
+}
+
+export interface WorkInboxReceiver {
+  route: WorkSessionRoute | undefined;
+  target: NativeTarget | undefined;
+}
+
+export interface OptionalWorkInboxNotice {
+  notice: WorkInboxNotice | undefined;
+}
+
+export interface WorkInboxNotice {
+  id: string;
+  attempt: string;
+  taskId: string;
+  sessionId: string;
+  title: string;
+  kind: string;
+  body: string;
+}
+
+export interface WorkInboxDelivery {
+  receiver: WorkInboxReceiver | undefined;
+  id: string;
+  attempt: string;
+}
+
+export interface WorkInboxEligibility {
+  allowed: boolean;
+}
+
+export interface WorkInboxSettlement {
+  delivery: WorkInboxDelivery | undefined;
+  outcome: WorkInboxOutcome;
 }
 
 export interface WorkSessionEnded {
@@ -1361,6 +1441,16 @@ export interface TaskReviewCandidate {
   instruction: string;
   handover?: string | undefined;
   recentChanges?: string | undefined;
+  workSessions: TaskReviewWorkSession[];
+}
+
+export interface TaskReviewWorkSession {
+  id: string;
+  title: string;
+  state: string;
+  handover?: string | undefined;
+  awaitingApproval: boolean;
+  missingResult: boolean;
 }
 
 export interface TaskReviewReport {
@@ -11969,6 +12059,8 @@ function createBaseWorkSessionStart(): WorkSessionStart {
     goal: "",
     handover: undefined,
     requestedDirectory: undefined,
+    resumeTarget: undefined,
+    resumePosition: undefined,
   };
 }
 
@@ -11994,6 +12086,12 @@ export const WorkSessionStart: MessageFns<WorkSessionStart> = {
     }
     if (message.requestedDirectory !== undefined) {
       writer.uint32(58).string(message.requestedDirectory);
+    }
+    if (message.resumeTarget !== undefined) {
+      NativeTarget.encode(message.resumeTarget, writer.uint32(66).fork()).join();
+    }
+    if (message.resumePosition !== undefined) {
+      SourcePosition.encode(message.resumePosition, writer.uint32(74).fork()).join();
     }
     return writer;
   },
@@ -12067,6 +12165,22 @@ export const WorkSessionStart: MessageFns<WorkSessionStart> = {
             message.requestedDirectory = reader.string();
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.resumeTarget = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.resumePosition = SourcePosition.decode(reader, reader.uint32());
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -12091,6 +12205,12 @@ export const WorkSessionStart: MessageFns<WorkSessionStart> = {
     message.goal = object.goal ?? "";
     message.handover = object.handover ?? undefined;
     message.requestedDirectory = object.requestedDirectory ?? undefined;
+    message.resumeTarget = (object.resumeTarget !== undefined && object.resumeTarget !== null)
+      ? NativeTarget.fromPartial(object.resumeTarget)
+      : undefined;
+    message.resumePosition = (object.resumePosition !== undefined && object.resumePosition !== null)
+      ? SourcePosition.fromPartial(object.resumePosition)
+      : undefined;
     return message;
   },
 };
@@ -12553,6 +12673,223 @@ export const WorkSessionStopStatus: MessageFns<WorkSessionStopStatus> = {
   },
 };
 
+function createBaseOptionalWorkInstruction(): OptionalWorkInstruction {
+  return { instruction: undefined };
+}
+
+export const OptionalWorkInstruction: MessageFns<OptionalWorkInstruction> = {
+  encode(message: OptionalWorkInstruction, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.instruction !== undefined) {
+      WorkInstruction.encode(message.instruction, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OptionalWorkInstruction {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOptionalWorkInstruction();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.instruction = WorkInstruction.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OptionalWorkInstruction>, I>>(base?: I): OptionalWorkInstruction {
+    return OptionalWorkInstruction.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OptionalWorkInstruction>, I>>(object: I): OptionalWorkInstruction {
+    const message = createBaseOptionalWorkInstruction();
+    message.instruction = (object.instruction !== undefined && object.instruction !== null)
+      ? WorkInstruction.fromPartial(object.instruction)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkInstruction(): WorkInstruction {
+  return { id: "", text: "", authorIsOwner: false };
+}
+
+export const WorkInstruction: MessageFns<WorkInstruction> = {
+  encode(message: WorkInstruction, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.text !== "") {
+      writer.uint32(18).string(message.text);
+    }
+    if (message.authorIsOwner !== false) {
+      writer.uint32(24).bool(message.authorIsOwner);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInstruction {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInstruction();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.text = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.authorIsOwner = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInstruction>, I>>(base?: I): WorkInstruction {
+    return WorkInstruction.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInstruction>, I>>(object: I): WorkInstruction {
+    const message = createBaseWorkInstruction();
+    message.id = object.id ?? "";
+    message.text = object.text ?? "";
+    message.authorIsOwner = object.authorIsOwner ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkInstructionSettlement(): WorkInstructionSettlement {
+  return { generation: undefined, instructionId: "", outcome: 0 };
+}
+
+export const WorkInstructionSettlement: MessageFns<WorkInstructionSettlement> = {
+  encode(message: WorkInstructionSettlement, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.instructionId !== "") {
+      writer.uint32(18).string(message.instructionId);
+    }
+    if (message.outcome !== 0) {
+      writer.uint32(24).int32(message.outcome);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInstructionSettlement {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInstructionSettlement();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.instructionId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.outcome = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInstructionSettlement>, I>>(base?: I): WorkInstructionSettlement {
+    return WorkInstructionSettlement.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInstructionSettlement>, I>>(object: I): WorkInstructionSettlement {
+    const message = createBaseWorkInstructionSettlement();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.instructionId = object.instructionId ?? "";
+    message.outcome = object.outcome ?? 0;
+    return message;
+  },
+};
+
 function createBaseWorkSessionRequest(): WorkSessionRequest {
   return {
     generation: undefined,
@@ -12749,6 +13086,614 @@ export const WorkSessionRequestAnswer: MessageFns<WorkSessionRequestAnswer> = {
   fromPartial<I extends Exact<DeepPartial<WorkSessionRequestAnswer>, I>>(object: I): WorkSessionRequestAnswer {
     const message = createBaseWorkSessionRequestAnswer();
     message.answer = object.answer ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionReport(): WorkSessionReport {
+  return { generation: undefined, sourceEventId: "", kind: 0, body: "" };
+}
+
+export const WorkSessionReport: MessageFns<WorkSessionReport> = {
+  encode(message: WorkSessionReport, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.sourceEventId !== "") {
+      writer.uint32(18).string(message.sourceEventId);
+    }
+    if (message.kind !== 0) {
+      writer.uint32(24).int32(message.kind);
+    }
+    if (message.body !== "") {
+      writer.uint32(34).string(message.body);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionReport {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionReport();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.sourceEventId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.body = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionReport>, I>>(base?: I): WorkSessionReport {
+    return WorkSessionReport.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionReport>, I>>(object: I): WorkSessionReport {
+    const message = createBaseWorkSessionReport();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.sourceEventId = object.sourceEventId ?? "";
+    message.kind = object.kind ?? 0;
+    message.body = object.body ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionReportReceipt(): WorkSessionReportReceipt {
+  return { inboxId: "" };
+}
+
+export const WorkSessionReportReceipt: MessageFns<WorkSessionReportReceipt> = {
+  encode(message: WorkSessionReportReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.inboxId !== "") {
+      writer.uint32(10).string(message.inboxId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionReportReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionReportReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.inboxId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionReportReceipt>, I>>(base?: I): WorkSessionReportReceipt {
+    return WorkSessionReportReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionReportReceipt>, I>>(object: I): WorkSessionReportReceipt {
+    const message = createBaseWorkSessionReportReceipt();
+    message.inboxId = object.inboxId ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkInboxReceiver(): WorkInboxReceiver {
+  return { route: undefined, target: undefined };
+}
+
+export const WorkInboxReceiver: MessageFns<WorkInboxReceiver> = {
+  encode(message: WorkInboxReceiver, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.route !== undefined) {
+      WorkSessionRoute.encode(message.route, writer.uint32(10).fork()).join();
+    }
+    if (message.target !== undefined) {
+      NativeTarget.encode(message.target, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInboxReceiver {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInboxReceiver();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.route = WorkSessionRoute.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.target = NativeTarget.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInboxReceiver>, I>>(base?: I): WorkInboxReceiver {
+    return WorkInboxReceiver.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInboxReceiver>, I>>(object: I): WorkInboxReceiver {
+    const message = createBaseWorkInboxReceiver();
+    message.route = (object.route !== undefined && object.route !== null)
+      ? WorkSessionRoute.fromPartial(object.route)
+      : undefined;
+    message.target = (object.target !== undefined && object.target !== null)
+      ? NativeTarget.fromPartial(object.target)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseOptionalWorkInboxNotice(): OptionalWorkInboxNotice {
+  return { notice: undefined };
+}
+
+export const OptionalWorkInboxNotice: MessageFns<OptionalWorkInboxNotice> = {
+  encode(message: OptionalWorkInboxNotice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.notice !== undefined) {
+      WorkInboxNotice.encode(message.notice, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OptionalWorkInboxNotice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOptionalWorkInboxNotice();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.notice = WorkInboxNotice.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OptionalWorkInboxNotice>, I>>(base?: I): OptionalWorkInboxNotice {
+    return OptionalWorkInboxNotice.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OptionalWorkInboxNotice>, I>>(object: I): OptionalWorkInboxNotice {
+    const message = createBaseOptionalWorkInboxNotice();
+    message.notice = (object.notice !== undefined && object.notice !== null)
+      ? WorkInboxNotice.fromPartial(object.notice)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkInboxNotice(): WorkInboxNotice {
+  return { id: "", attempt: "", taskId: "", sessionId: "", title: "", kind: "", body: "" };
+}
+
+export const WorkInboxNotice: MessageFns<WorkInboxNotice> = {
+  encode(message: WorkInboxNotice, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.attempt !== "") {
+      writer.uint32(18).string(message.attempt);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(26).string(message.taskId);
+    }
+    if (message.sessionId !== "") {
+      writer.uint32(34).string(message.sessionId);
+    }
+    if (message.title !== "") {
+      writer.uint32(42).string(message.title);
+    }
+    if (message.kind !== "") {
+      writer.uint32(50).string(message.kind);
+    }
+    if (message.body !== "") {
+      writer.uint32(58).string(message.body);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInboxNotice {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInboxNotice();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.attempt = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.sessionId = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.kind = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 58) {
+              break;
+            }
+
+            message.body = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInboxNotice>, I>>(base?: I): WorkInboxNotice {
+    return WorkInboxNotice.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInboxNotice>, I>>(object: I): WorkInboxNotice {
+    const message = createBaseWorkInboxNotice();
+    message.id = object.id ?? "";
+    message.attempt = object.attempt ?? "";
+    message.taskId = object.taskId ?? "";
+    message.sessionId = object.sessionId ?? "";
+    message.title = object.title ?? "";
+    message.kind = object.kind ?? "";
+    message.body = object.body ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkInboxDelivery(): WorkInboxDelivery {
+  return { receiver: undefined, id: "", attempt: "" };
+}
+
+export const WorkInboxDelivery: MessageFns<WorkInboxDelivery> = {
+  encode(message: WorkInboxDelivery, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.receiver !== undefined) {
+      WorkInboxReceiver.encode(message.receiver, writer.uint32(10).fork()).join();
+    }
+    if (message.id !== "") {
+      writer.uint32(18).string(message.id);
+    }
+    if (message.attempt !== "") {
+      writer.uint32(26).string(message.attempt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInboxDelivery {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInboxDelivery();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.receiver = WorkInboxReceiver.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.attempt = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInboxDelivery>, I>>(base?: I): WorkInboxDelivery {
+    return WorkInboxDelivery.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInboxDelivery>, I>>(object: I): WorkInboxDelivery {
+    const message = createBaseWorkInboxDelivery();
+    message.receiver = (object.receiver !== undefined && object.receiver !== null)
+      ? WorkInboxReceiver.fromPartial(object.receiver)
+      : undefined;
+    message.id = object.id ?? "";
+    message.attempt = object.attempt ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkInboxEligibility(): WorkInboxEligibility {
+  return { allowed: false };
+}
+
+export const WorkInboxEligibility: MessageFns<WorkInboxEligibility> = {
+  encode(message: WorkInboxEligibility, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.allowed !== false) {
+      writer.uint32(8).bool(message.allowed);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInboxEligibility {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInboxEligibility();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.allowed = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInboxEligibility>, I>>(base?: I): WorkInboxEligibility {
+    return WorkInboxEligibility.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInboxEligibility>, I>>(object: I): WorkInboxEligibility {
+    const message = createBaseWorkInboxEligibility();
+    message.allowed = object.allowed ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkInboxSettlement(): WorkInboxSettlement {
+  return { delivery: undefined, outcome: 0 };
+}
+
+export const WorkInboxSettlement: MessageFns<WorkInboxSettlement> = {
+  encode(message: WorkInboxSettlement, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.delivery !== undefined) {
+      WorkInboxDelivery.encode(message.delivery, writer.uint32(10).fork()).join();
+    }
+    if (message.outcome !== 0) {
+      writer.uint32(16).int32(message.outcome);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInboxSettlement {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInboxSettlement();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.delivery = WorkInboxDelivery.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.outcome = reader.int32() as any;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInboxSettlement>, I>>(base?: I): WorkInboxSettlement {
+    return WorkInboxSettlement.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInboxSettlement>, I>>(object: I): WorkInboxSettlement {
+    const message = createBaseWorkInboxSettlement();
+    message.delivery = (object.delivery !== undefined && object.delivery !== null)
+      ? WorkInboxDelivery.fromPartial(object.delivery)
+      : undefined;
+    message.outcome = object.outcome ?? 0;
     return message;
   },
 };
@@ -16078,6 +17023,7 @@ function createBaseTaskReviewCandidate(): TaskReviewCandidate {
     instruction: "",
     handover: undefined,
     recentChanges: undefined,
+    workSessions: [],
   };
 }
 
@@ -16112,6 +17058,9 @@ export const TaskReviewCandidate: MessageFns<TaskReviewCandidate> = {
     }
     if (message.recentChanges !== undefined) {
       writer.uint32(58).string(message.recentChanges);
+    }
+    for (const v of message.workSessions) {
+      TaskReviewWorkSession.encode(v!, writer.uint32(66).fork()).join();
     }
     return writer;
   },
@@ -16185,6 +17134,14 @@ export const TaskReviewCandidate: MessageFns<TaskReviewCandidate> = {
             message.recentChanges = reader.string();
             continue;
           }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.workSessions.push(TaskReviewWorkSession.decode(reader, reader.uint32()));
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -16211,6 +17168,122 @@ export const TaskReviewCandidate: MessageFns<TaskReviewCandidate> = {
     message.instruction = object.instruction ?? "";
     message.handover = object.handover ?? undefined;
     message.recentChanges = object.recentChanges ?? undefined;
+    message.workSessions = object.workSessions?.map((e) => TaskReviewWorkSession.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseTaskReviewWorkSession(): TaskReviewWorkSession {
+  return { id: "", title: "", state: "", handover: undefined, awaitingApproval: false, missingResult: false };
+}
+
+export const TaskReviewWorkSession: MessageFns<TaskReviewWorkSession> = {
+  encode(message: TaskReviewWorkSession, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.title !== "") {
+      writer.uint32(18).string(message.title);
+    }
+    if (message.state !== "") {
+      writer.uint32(26).string(message.state);
+    }
+    if (message.handover !== undefined) {
+      writer.uint32(34).string(message.handover);
+    }
+    if (message.awaitingApproval !== false) {
+      writer.uint32(40).bool(message.awaitingApproval);
+    }
+    if (message.missingResult !== false) {
+      writer.uint32(48).bool(message.missingResult);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): TaskReviewWorkSession {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseTaskReviewWorkSession();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.id = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.state = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.handover = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.awaitingApproval = reader.bool();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.missingResult = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<TaskReviewWorkSession>, I>>(base?: I): TaskReviewWorkSession {
+    return TaskReviewWorkSession.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<TaskReviewWorkSession>, I>>(object: I): TaskReviewWorkSession {
+    const message = createBaseTaskReviewWorkSession();
+    message.id = object.id ?? "";
+    message.title = object.title ?? "";
+    message.state = object.state ?? "";
+    message.handover = object.handover ?? undefined;
+    message.awaitingApproval = object.awaitingApproval ?? false;
+    message.missingResult = object.missingResult ?? false;
     return message;
   },
 };
@@ -22618,6 +23691,27 @@ export const ConnectorCaptureService = {
       Buffer.from(WorkSessionStopStatus.encode(value).finish()),
     responseDeserialize: (value: Buffer): WorkSessionStopStatus => WorkSessionStopStatus.decode(value),
   },
+  claimWorkInstruction: {
+    path: "/chapchoo.conversations.ConnectorCapture/ClaimWorkInstruction" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionGeneration): Buffer =>
+      Buffer.from(WorkSessionGeneration.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionGeneration => WorkSessionGeneration.decode(value),
+    responseSerialize: (value: OptionalWorkInstruction): Buffer =>
+      Buffer.from(OptionalWorkInstruction.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OptionalWorkInstruction => OptionalWorkInstruction.decode(value),
+  },
+  settleWorkInstruction: {
+    path: "/chapchoo.conversations.ConnectorCapture/SettleWorkInstruction" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkInstructionSettlement): Buffer =>
+      Buffer.from(WorkInstructionSettlement.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkInstructionSettlement => WorkInstructionSettlement.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
   pollWorkSessionRequest: {
     path: "/chapchoo.conversations.ConnectorCapture/PollWorkSessionRequest" as const,
     requestStream: false as const,
@@ -22627,6 +23721,45 @@ export const ConnectorCaptureService = {
     responseSerialize: (value: WorkSessionRequestAnswer): Buffer =>
       Buffer.from(WorkSessionRequestAnswer.encode(value).finish()),
     responseDeserialize: (value: Buffer): WorkSessionRequestAnswer => WorkSessionRequestAnswer.decode(value),
+  },
+  acceptWorkSessionReport: {
+    path: "/chapchoo.conversations.ConnectorCapture/AcceptWorkSessionReport" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionReport): Buffer => Buffer.from(WorkSessionReport.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionReport => WorkSessionReport.decode(value),
+    responseSerialize: (value: WorkSessionReportReceipt): Buffer =>
+      Buffer.from(WorkSessionReportReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionReportReceipt => WorkSessionReportReceipt.decode(value),
+  },
+  reserveWorkInbox: {
+    path: "/chapchoo.conversations.ConnectorCapture/ReserveWorkInbox" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkInboxReceiver): Buffer => Buffer.from(WorkInboxReceiver.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkInboxReceiver => WorkInboxReceiver.decode(value),
+    responseSerialize: (value: OptionalWorkInboxNotice): Buffer =>
+      Buffer.from(OptionalWorkInboxNotice.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OptionalWorkInboxNotice => OptionalWorkInboxNotice.decode(value),
+  },
+  checkWorkInbox: {
+    path: "/chapchoo.conversations.ConnectorCapture/CheckWorkInbox" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkInboxDelivery): Buffer => Buffer.from(WorkInboxDelivery.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkInboxDelivery => WorkInboxDelivery.decode(value),
+    responseSerialize: (value: WorkInboxEligibility): Buffer =>
+      Buffer.from(WorkInboxEligibility.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkInboxEligibility => WorkInboxEligibility.decode(value),
+  },
+  settleWorkInbox: {
+    path: "/chapchoo.conversations.ConnectorCapture/SettleWorkInbox" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkInboxSettlement): Buffer => Buffer.from(WorkInboxSettlement.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkInboxSettlement => WorkInboxSettlement.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
   },
   reportWorkSessionTerminal: {
     path: "/chapchoo.conversations.ConnectorCapture/ReportWorkSessionTerminal" as const,
@@ -23008,7 +24141,13 @@ export interface ConnectorCaptureServer extends UntypedServiceImplementation {
   rebindWorkSession: handleUnaryCall<WorkSessionRebind, Empty>;
   appendWorkSessionCapture: handleUnaryCall<WorkSessionCapturePiece, CapturePieceResult>;
   checkWorkSessionStop: handleUnaryCall<WorkSessionGeneration, WorkSessionStopStatus>;
+  claimWorkInstruction: handleUnaryCall<WorkSessionGeneration, OptionalWorkInstruction>;
+  settleWorkInstruction: handleUnaryCall<WorkInstructionSettlement, Empty>;
   pollWorkSessionRequest: handleUnaryCall<WorkSessionRequest, WorkSessionRequestAnswer>;
+  acceptWorkSessionReport: handleUnaryCall<WorkSessionReport, WorkSessionReportReceipt>;
+  reserveWorkInbox: handleUnaryCall<WorkInboxReceiver, OptionalWorkInboxNotice>;
+  checkWorkInbox: handleUnaryCall<WorkInboxDelivery, WorkInboxEligibility>;
+  settleWorkInbox: handleUnaryCall<WorkInboxSettlement, Empty>;
   reportWorkSessionTerminal: handleUnaryCall<WorkSessionEnded, Empty>;
   readProjectInstructions: handleUnaryCall<ProjectInstructionsRequest, ProjectInstructionEvidence>;
   current: handleUnaryCall<CurrentCaptureRequest, CurrentCaptureState>;
@@ -23145,6 +24284,36 @@ export interface ConnectorCaptureClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: WorkSessionStopStatus) => void,
   ): ClientUnaryCall;
+  claimWorkInstruction(
+    request: WorkSessionGeneration,
+    callback: (error: ServiceError | null, response: OptionalWorkInstruction) => void,
+  ): ClientUnaryCall;
+  claimWorkInstruction(
+    request: WorkSessionGeneration,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OptionalWorkInstruction) => void,
+  ): ClientUnaryCall;
+  claimWorkInstruction(
+    request: WorkSessionGeneration,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OptionalWorkInstruction) => void,
+  ): ClientUnaryCall;
+  settleWorkInstruction(
+    request: WorkInstructionSettlement,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  settleWorkInstruction(
+    request: WorkInstructionSettlement,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  settleWorkInstruction(
+    request: WorkInstructionSettlement,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
   pollWorkSessionRequest(
     request: WorkSessionRequest,
     callback: (error: ServiceError | null, response: WorkSessionRequestAnswer) => void,
@@ -23159,6 +24328,66 @@ export interface ConnectorCaptureClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: WorkSessionRequestAnswer) => void,
+  ): ClientUnaryCall;
+  acceptWorkSessionReport(
+    request: WorkSessionReport,
+    callback: (error: ServiceError | null, response: WorkSessionReportReceipt) => void,
+  ): ClientUnaryCall;
+  acceptWorkSessionReport(
+    request: WorkSessionReport,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionReportReceipt) => void,
+  ): ClientUnaryCall;
+  acceptWorkSessionReport(
+    request: WorkSessionReport,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionReportReceipt) => void,
+  ): ClientUnaryCall;
+  reserveWorkInbox(
+    request: WorkInboxReceiver,
+    callback: (error: ServiceError | null, response: OptionalWorkInboxNotice) => void,
+  ): ClientUnaryCall;
+  reserveWorkInbox(
+    request: WorkInboxReceiver,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OptionalWorkInboxNotice) => void,
+  ): ClientUnaryCall;
+  reserveWorkInbox(
+    request: WorkInboxReceiver,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OptionalWorkInboxNotice) => void,
+  ): ClientUnaryCall;
+  checkWorkInbox(
+    request: WorkInboxDelivery,
+    callback: (error: ServiceError | null, response: WorkInboxEligibility) => void,
+  ): ClientUnaryCall;
+  checkWorkInbox(
+    request: WorkInboxDelivery,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkInboxEligibility) => void,
+  ): ClientUnaryCall;
+  checkWorkInbox(
+    request: WorkInboxDelivery,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkInboxEligibility) => void,
+  ): ClientUnaryCall;
+  settleWorkInbox(
+    request: WorkInboxSettlement,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  settleWorkInbox(
+    request: WorkInboxSettlement,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  settleWorkInbox(
+    request: WorkInboxSettlement,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
   ): ClientUnaryCall;
   reportWorkSessionTerminal(
     request: WorkSessionEnded,

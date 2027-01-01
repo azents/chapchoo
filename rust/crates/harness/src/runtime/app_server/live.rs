@@ -19,7 +19,7 @@ struct Ingress {
     root: OnceLock<Root>,
     requests: SyncMutex<BTreeMap<String, LiveRequest>>,
     file_changes: SyncMutex<BTreeMap<String, String>>,
-    task_inputs: SyncMutex<std::collections::BTreeSet<String>>,
+    private_inputs: SyncMutex<std::collections::BTreeSet<String>>,
     signaling: Arc<SyncMutex<super::voice_signal::Gate>>,
     captions: SyncMutex<Option<CaptionFeed>>,
     worker: bool,
@@ -394,7 +394,7 @@ impl Ingress {
             root: OnceLock::new(),
             requests: SyncMutex::default(),
             file_changes: SyncMutex::default(),
-            task_inputs: SyncMutex::default(),
+            private_inputs: SyncMutex::default(),
             signaling: Arc::new(SyncMutex::default()),
             captions: SyncMutex::default(),
             worker: false,
@@ -535,14 +535,18 @@ impl Ingress {
                             .lock()
                             .map_err(|_| Error::Protocol)?
                             .clear();
-                        self.task_inputs
-                            .lock()
-                            .map_err(|_| Error::Protocol)?
-                            .clear();
                     }
                     Ok(())
                 })?;
-                let projected = super::voice_capture::turn_without_delegation(&frame);
+                let projected = {
+                    let mut private = self.private_inputs.lock().map_err(|_| Error::Protocol)?;
+                    let projected =
+                        super::voice_capture::turn_without_private_items(&frame, &private);
+                    if method == "turn/completed" {
+                        private.clear();
+                    }
+                    projected
+                };
                 self.observations.record_app_server_turn(
                     &self.capture,
                     projected.as_deref().unwrap_or(raw),
@@ -550,7 +554,9 @@ impl Ingress {
                 )?
             }
             "item/started" | "item/completed" | "item/agentMessage/delta" => {
-                if super::voice_capture::is_native_delegation(&frame["params"]["item"]) {
+                if super::voice_capture::is_native_delegation(&frame["params"]["item"])
+                    || super::voice_capture::is_private_work_tool(&frame["params"]["item"])
+                {
                     return Ok(None);
                 }
                 root.insertions.observe_verified(&self.capture, &frame)?;
@@ -575,7 +581,10 @@ impl Ingress {
                         if method == "item/started" {
                             let item = &frame["params"]["item"];
                             root.insertions.observe(&frame, |operation| {
-                                if operation.starts_with(chapchoo_domain::AGENT_TASK_INSERTION_PREFIX) {
+                                if operation.starts_with(chapchoo_domain::AGENT_TASK_INSERTION_PREFIX)
+                                    || operation.starts_with(chapchoo_domain::WORK_INBOX_INSERTION_PREFIX)
+                                    || operation.starts_with(chapchoo_domain::WORK_INSTRUCTION_INSERTION_PREFIX)
+                                {
                                     let id = item["id"].as_str().ok_or(Error::Protocol)?;
                                     let evidence = json!({
                                         "method": "item/started",
@@ -586,7 +595,7 @@ impl Ingress {
                                         }
                                     });
                                     self.capture.append(&evidence.to_string(), None)?;
-                                    self.task_inputs.lock().map_err(|_| Error::Protocol)?.insert(id.to_owned());
+                                    self.private_inputs.lock().map_err(|_| Error::Protocol)?.insert(id.to_owned());
                                 }
                                 Ok(())
                             })?;
@@ -612,7 +621,7 @@ impl Ingress {
                             if method == "item/completed"
                                 && frame["params"]["item"]["type"] == "userMessage"
                                 && let Some(item) = frame["params"]["item"]["id"].as_str()
-                                && self.task_inputs.lock().map_err(|_| Error::Protocol)?.contains(item)
+                                && self.private_inputs.lock().map_err(|_| Error::Protocol)?.contains(item)
                             {
                                 return Ok(());
                             }
@@ -971,6 +980,84 @@ impl LiveThread {
                 }),
             },
         )
+    }
+
+    pub(in crate::runtime) fn present_private_notice(
+        &self,
+        target: &NativeTextTarget,
+        marker: &str,
+        text: &ConversationText,
+    ) -> Result<impl Future<Output = Result<(), Error>> + use<>, Error> {
+        let ingress = &self.connection.ingress;
+        let root = ingress
+            .root
+            .get()
+            .filter(|root| &root.target == target)
+            .ok_or(Error::NotAdmitted)?;
+        let mode = ConversationPermissionMode::AskForApproval;
+        if self.is_closed() || !self.options.permission_modes.contains(&mode) {
+            return Err(Error::NotAdmitted);
+        }
+        let pending = ingress.observations.with_work(|work| {
+            if work.is_some() {
+                return Err(Error::NotAdmitted);
+            }
+            self.thread()
+                .present_private_notice(&root.insertions, marker, text, mode.into())
+        })?;
+        Ok(async move {
+            tokio::time::timeout(Duration::from_secs(10), pending)
+                .await
+                .map_err(|_| Error::DeliveryUncertain)??;
+            Ok(())
+        })
+    }
+
+    pub(in crate::runtime) fn apply_work_instruction(
+        &self,
+        turn: Option<&str>,
+        marker: &str,
+        text: &ConversationText,
+    ) -> Result<impl Future<Output = Result<String, Error>> + use<>, Error> {
+        let ingress = &self.connection.ingress;
+        if !ingress.worker || self.is_closed() {
+            return Err(Error::NotAdmitted);
+        }
+        let root = ingress.root.get().ok_or(Error::NotAdmitted)?;
+        let pending = ingress.observations.with_work(|current| {
+            if current != turn {
+                return Err(Error::NotAdmitted);
+            }
+            let pending: std::pin::Pin<
+                Box<dyn Future<Output = Result<events::Inserted, Error>> + Send>,
+            > = match turn {
+                Some(turn) => Box::pin(self.thread().steer_work_instruction(
+                    &root.insertions,
+                    turn,
+                    marker,
+                    text,
+                )?),
+                None => {
+                    let permission = ConversationPermissionMode::AskForApproval;
+                    if !self.options.permission_modes.contains(&permission) {
+                        return Err(Error::NotAdmitted);
+                    }
+                    Box::pin(self.thread().present_private_notice(
+                        &root.insertions,
+                        marker,
+                        text,
+                        permission.into(),
+                    )?)
+                }
+            };
+            Ok(pending)
+        })?;
+        Ok(async move {
+            let inserted = tokio::time::timeout(Duration::from_secs(10), pending)
+                .await
+                .map_err(|_| Error::DeliveryUncertain)??;
+            Ok(inserted.turn)
+        })
     }
 
     pub(in crate::runtime) fn steer_task(

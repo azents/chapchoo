@@ -440,6 +440,68 @@ impl<'a> Thread<'a> {
         Ok(attributed_insertion(reply, receipt, "/turn/id", task))
     }
 
+    fn present_private_notice(
+        &self,
+        insertions: &events::Insertions,
+        marker: &str,
+        text: &ConversationText,
+        permission: permissions::Preset,
+    ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
+        if !marker.starts_with(chapchoo_domain::WORK_INBOX_INSERTION_PREFIX)
+            && !marker.starts_with(chapchoo_domain::WORK_INSTRUCTION_INSERTION_PREFIX)
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let (reply, receipt) = insertions.publish_marked(None, Some(marker), |id| {
+            self.enqueue_start(
+                id,
+                text,
+                TurnOptions {
+                    permissions: Some(permission),
+                    ..TurnOptions::default()
+                },
+            )
+        })?;
+        Ok(attributed_insertion(
+            reply,
+            receipt,
+            "/turn/id",
+            Some((insertions.clone(), marker.to_owned())),
+        ))
+    }
+
+    fn steer_work_instruction(
+        &self,
+        insertions: &events::Insertions,
+        expected_turn: &str,
+        marker: &str,
+        text: &ConversationText,
+    ) -> Result<impl Future<Output = Result<events::Inserted, Error>> + use<>, Error> {
+        if !valid_key(expected_turn)
+            || !marker.starts_with(chapchoo_domain::WORK_INSTRUCTION_INSERTION_PREFIX)
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let (reply, receipt) =
+            insertions.publish_marked(Some(expected_turn), Some(marker), |id| {
+                self.link.enqueue(
+                    TURN_STEER,
+                    Steer {
+                        thread_id: self.id.as_str(),
+                        expected_turn_id: expected_turn,
+                        client_user_message_id: id,
+                        input: input_parts(text.as_str(), None),
+                    },
+                )
+            })?;
+        Ok(attributed_insertion(
+            reply,
+            receipt,
+            "/turnId",
+            Some((insertions.clone(), marker.to_owned())),
+        ))
+    }
+
     fn steer(
         &self,
         insertions: &events::Insertions,

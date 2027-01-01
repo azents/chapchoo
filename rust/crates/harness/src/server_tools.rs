@@ -157,6 +157,12 @@ impl NativeMcpDeclaration {
     pub fn http(url: &str, key: BearerSecret) -> Result<Self, NativeToolsError> {
         Self::local("chapchoo".into(), "/mcp", url, key)
     }
+    pub fn work_reports(url: &str, key: BearerSecret) -> Result<Self, NativeToolsError> {
+        let mut declaration = Self::local("chapchoo_work".into(), "/mcp", url, key)?;
+        declaration.prompted_tools = Some(vec!["report".into()]);
+        Ok(declaration)
+    }
+
     /// The managed namespace is distinct from built-in and display names.
     pub fn external_http(
         id: &str,

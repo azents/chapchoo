@@ -102,8 +102,9 @@ macro_rules! check_main_source {
 
 mod executions;
 pub use executions::{
-    ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission,
-    WorkSessionRoute, WorkSessionTerminal,
+    ReservedWorkSession, WorkInboxNotice, WorkInboxOutcome, WorkInstruction, WorkInstructionDraft,
+    WorkRecoveryDraft, WorkReport, WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope,
+    WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionTerminal,
 };
 
 fn validate_assignment(
@@ -133,6 +134,28 @@ fn validate_assignment(
 }
 
 impl Store {
+    pub async fn work_sessions_available(
+        &self,
+        route: WorkSessionRoute<'_>,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        operation!(self, |connection, dialect| {
+            let connector = super::authority::connector!(connection, dialect, route.source);
+            if !connector.work_sessions {
+                return Ok(false);
+            }
+            check_main_source!(
+                self,
+                connection,
+                dialect,
+                route.source,
+                route.main_conversation_id,
+                agent
+            );
+            Ok(true)
+        })
+    }
+
     /// Record the main runtime's intent. Launch authority is rechecked by the dispatcher.
     pub async fn accept_work_session_assignment(
         &self,
@@ -172,7 +195,23 @@ impl Store {
                 return Ok(original.session.into());
             }
 
+            diesel::sql_query(dialect.query(
+                "SELECT id FROM agent_tasks WHERE agent_id=? AND id=? AND state='ACTIVE'",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(task)
+            .get_result::<LockedTeam>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::InvalidTransition)?;
             let created_at = crate::directory::database_now!(connection, dialect);
+            diesel::sql_query(dialect.query(
+                "INSERT INTO agent_task_review_clocks(agent_id,anchor_at) VALUES(?,?) ON CONFLICT(agent_id) DO NOTHING",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<BigInt, _>(created_at)
+            .execute(connection)
+            .await?;
             let assignment_id = EntityId::generate(created_at)?;
             let session_id = EntityId::generate(created_at)?;
             diesel::sql_query(dialect.query(

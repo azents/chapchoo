@@ -565,7 +565,13 @@ service ConnectorCapture {
   rpc RebindWorkSession(WorkSessionRebind) returns (google.protobuf.Empty);
   rpc AppendWorkSessionCapture(WorkSessionCapturePiece) returns (CapturePieceResult);
   rpc CheckWorkSessionStop(WorkSessionGeneration) returns (WorkSessionStopStatus);
+  rpc ClaimWorkInstruction(WorkSessionGeneration) returns (OptionalWorkInstruction);
+  rpc SettleWorkInstruction(WorkInstructionSettlement) returns (google.protobuf.Empty);
   rpc PollWorkSessionRequest(WorkSessionRequest) returns (WorkSessionRequestAnswer);
+  rpc AcceptWorkSessionReport(WorkSessionReport) returns (WorkSessionReportReceipt);
+  rpc ReserveWorkInbox(WorkInboxReceiver) returns (OptionalWorkInboxNotice);
+  rpc CheckWorkInbox(WorkInboxDelivery) returns (WorkInboxEligibility);
+  rpc SettleWorkInbox(WorkInboxSettlement) returns (google.protobuf.Empty);
   rpc ReportWorkSessionTerminal(WorkSessionEnded) returns (google.protobuf.Empty);
   rpc ReadProjectInstructions(ProjectInstructionsRequest) returns (ProjectInstructionEvidence);
   rpc Current(CurrentCaptureRequest) returns (CurrentCaptureState);
@@ -627,6 +633,8 @@ message WorkSessionStart {
   string goal = 5;
   optional string handover = 6;
   optional string requested_directory = 7;
+  NativeTarget resume_target = 8;
+  SourcePosition resume_position = 9;
 }
 message WorkSessionGeneration {
   WorkSessionRoute route = 1;
@@ -659,6 +667,17 @@ enum WorkSessionTerminal {
   WORK_SESSION_TERMINAL_STOPPED = 4;
 }
 message WorkSessionStopStatus { bool requested = 1; }
+message OptionalWorkInstruction { WorkInstruction instruction = 1; }
+message WorkInstruction {
+  string id = 1;
+  string text = 2;
+  bool author_is_owner = 3;
+}
+message WorkInstructionSettlement {
+  WorkSessionGeneration generation = 1;
+  string instruction_id = 2;
+  WorkInboxOutcome outcome = 3;
+}
 message WorkSessionRequest {
   WorkSessionGeneration generation = 1;
   string responder_token = 2;
@@ -669,6 +688,50 @@ message WorkSessionRequest {
   bool open = 7;
 }
 message WorkSessionRequestAnswer { optional bytes answer = 1; }
+message WorkSessionReport {
+  WorkSessionGeneration generation = 1;
+  string source_event_id = 2;
+  WorkSessionReportKind kind = 3;
+  string body = 4;
+}
+enum WorkSessionReportKind {
+  WORK_SESSION_REPORT_KIND_UNSPECIFIED = 0;
+  WORK_SESSION_REPORT_KIND_PROGRESS = 1;
+  WORK_SESSION_REPORT_KIND_QUESTION = 2;
+  WORK_SESSION_REPORT_KIND_RESULT = 3;
+  WORK_SESSION_REPORT_KIND_FAILURE = 4;
+}
+message WorkSessionReportReceipt { string inbox_id = 1; }
+message WorkInboxReceiver {
+  WorkSessionRoute route = 1;
+  NativeTarget target = 2;
+}
+message OptionalWorkInboxNotice { WorkInboxNotice notice = 1; }
+message WorkInboxNotice {
+  string id = 1;
+  string attempt = 2;
+  string task_id = 3;
+  string session_id = 4;
+  string title = 5;
+  string kind = 6;
+  string body = 7;
+}
+message WorkInboxDelivery {
+  WorkInboxReceiver receiver = 1;
+  string id = 2;
+  string attempt = 3;
+}
+message WorkInboxEligibility { bool allowed = 1; }
+message WorkInboxSettlement {
+  WorkInboxDelivery delivery = 1;
+  WorkInboxOutcome outcome = 2;
+}
+enum WorkInboxOutcome {
+  WORK_INBOX_OUTCOME_UNSPECIFIED = 0;
+  WORK_INBOX_OUTCOME_INSERTED = 1;
+  WORK_INBOX_OUTCOME_HELD_BEFORE_INSERTION = 2;
+  WORK_INBOX_OUTCOME_UNCERTAIN = 3;
+}
 message WorkSessionEnded {
   WorkSessionGeneration generation = 1;
   WorkSessionTerminal outcome = 2;
@@ -903,6 +966,15 @@ message TaskReviewCandidate {
   string instruction = 5;
   optional string handover = 6;
   optional string recent_changes = 7;
+  repeated TaskReviewWorkSession work_sessions = 8;
+}
+message TaskReviewWorkSession {
+  string id = 1;
+  string title = 2;
+  string state = 3;
+  optional string handover = 4;
+  bool awaiting_approval = 5;
+  bool missing_result = 6;
 }
 message TaskReviewReport {
   TaskDispatchRequest request = 1;

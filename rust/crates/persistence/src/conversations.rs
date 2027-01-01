@@ -62,7 +62,7 @@ pub use task_results::{
     TaskDocumentWrite, TaskResultBatch, TaskResultDisposition, TaskResultEdit, TaskResultInput,
     TaskResultOutcome, TaskResultReceipt, TaskResultReport,
 };
-pub use task_reviews::{TaskReview, TaskReviewCandidate, TaskReviewDecision};
+pub use task_reviews::{ReviewWorkSession, TaskReview, TaskReviewCandidate, TaskReviewDecision};
 pub use task_schedules::{
     AgentTaskRunAdmission, AgentTaskScheduleDefinition, AgentTaskSchedulePurpose, OccurrenceMove,
     TaskReportPolicy, TaskScheduleTiming,
@@ -80,8 +80,10 @@ pub use waiting::{
     ConversationInputWake, QueuedInputCursor, QueuedInputEntry,
 };
 pub use work_sessions::{
-    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope,
-    WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionSummary,
+    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkInboxNotice, WorkInboxOutcome,
+    WorkInstruction, WorkInstructionDraft, WorkRecoveryDraft, WorkReport, WorkReportKind,
+    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
+    WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionSummary,
     WorkSessionTerminal,
 };
 

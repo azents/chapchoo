@@ -84,6 +84,7 @@ async fn standalone_reopens_the_same_private_installation() -> Result<(), TestEr
         .get_result::<Count>(&mut database)?;
     assert_eq!(auth_count.total, 0);
     for expected in [
+        "00000000000074",
         "00000000000073",
         "00000000000072",
         "00000000000071",
@@ -160,6 +161,12 @@ async fn standalone_prepares_chat_preview_without_recreating_the_installation()
 
     let mut database = SqliteConnection::establish(path.to_str().ok_or("Invalid fixture path")?)?;
     database.batch_execute("PRAGMA foreign_keys=ON")?;
+    assert_eq!(
+        database
+            .revert_last_migration(SQLITE_MIGRATIONS)?
+            .to_string(),
+        "00000000000074"
+    );
     assert_eq!(
         database
             .revert_last_migration(SQLITE_MIGRATIONS)?
@@ -459,6 +466,7 @@ async fn standalone_routes_and_retires_each_execution_on_one_computer() -> Resul
          SET boot_identity='previous-boot-fixture', boot_signature=zeroblob(32)",
     )?;
     for version in [
+        "00000000000074",
         "00000000000073",
         "00000000000072",
         "00000000000071",

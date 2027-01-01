@@ -44,34 +44,37 @@ pub(super) async fn advance(
         return Ok(());
     };
     use captured::task_review_report::Result as ReviewResult;
-    let selection =
-        async {
-            if stop.is_cancelled() || !route.is_open() {
-                return Err::<_, AppError>("Task review route is retired".into());
-            }
-            let judge = native.task_judge(owner.clone()).await?;
-            let credentials = super::super::authentication::Authentication::for_applied(
-                channel, origin, &key, &owner,
-            )?
-            .current(&owner)
-            .await?
-            .ok_or("Applied task review authentication is unavailable")?;
-            if stop.is_cancelled() || !route.is_open() {
-                return Err("Task review route is retired".into());
-            }
-            let scoped=review.tasks.iter().map(|task|json!({
+    let selection = async {
+        if stop.is_cancelled() || !route.is_open() {
+            return Err::<_, AppError>("Task review route is retired".into());
+        }
+        let judge = native.task_judge(owner.clone()).await?;
+        let credentials = super::super::authentication::Authentication::for_applied(
+            channel, origin, &key, &owner,
+        )?
+        .current(&owner)
+        .await?
+        .ok_or("Applied task review authentication is unavailable")?;
+        if stop.is_cancelled() || !route.is_open() {
+            return Err("Task review route is retired".into());
+        }
+        let scoped=review.tasks.iter().map(|task|json!({
             "task_id":task.task_id,"revision":task.revision,"due_at_ms":task.due_at_ms,
             "observation_until_ms":task.observation_until_ms,"instruction":task.instruction,
             "handover":task.handover,"recent_changes":task.recent_changes,
+            "work_sessions": task.work_sessions.iter().map(|work| json!({
+                "id":work.id,"title":work.title,"state":work.state,"handover":work.handover,
+                "awaiting_approval":work.awaiting_approval,"missing_result":work.missing_result,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>();
-            Ok(judge
-                .review(
-                    credentials,
-                    json!({"now_ms":review.now_ms,"tasks":scoped}).to_string(),
-                )
-                .await?)
-        }
-        .await;
+        Ok(judge
+            .review(
+                credentials,
+                json!({"now_ms":review.now_ms,"tasks":scoped}).to_string(),
+            )
+            .await?)
+    }
+    .await;
     let result = match selection {
         Ok(items) => ReviewResult::Decisions(captured::TaskReviewDecisions {
             items: items

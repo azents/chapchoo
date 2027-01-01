@@ -226,11 +226,47 @@ impl ConnectorCapture for ConversationCaptureServices {
         work_sessions::stop_status(self, request).await
     }
 
+    async fn claim_work_instruction(
+        &self,
+        request: Request<wire::WorkSessionGeneration>,
+    ) -> Result<Response<wire::OptionalWorkInstruction>, Status> {
+        work_sessions::claim_instruction(self, request).await
+    }
+    async fn settle_work_instruction(
+        &self,
+        request: Request<wire::WorkInstructionSettlement>,
+    ) -> Result<Response<()>, Status> {
+        work_sessions::settle_instruction(self, request).await
+    }
     async fn poll_work_session_request(
         &self,
         request: Request<wire::WorkSessionRequest>,
     ) -> Result<Response<wire::WorkSessionRequestAnswer>, Status> {
         work_sessions::poll_request(self, request).await
+    }
+    async fn accept_work_session_report(
+        &self,
+        request: Request<wire::WorkSessionReport>,
+    ) -> Result<Response<wire::WorkSessionReportReceipt>, Status> {
+        work_sessions::accept_report(self, request).await
+    }
+    async fn reserve_work_inbox(
+        &self,
+        request: Request<wire::WorkInboxReceiver>,
+    ) -> Result<Response<wire::OptionalWorkInboxNotice>, Status> {
+        work_sessions::reserve_inbox(self, request).await
+    }
+    async fn check_work_inbox(
+        &self,
+        request: Request<wire::WorkInboxDelivery>,
+    ) -> Result<Response<wire::WorkInboxEligibility>, Status> {
+        work_sessions::check_inbox(self, request).await
+    }
+    async fn settle_work_inbox(
+        &self,
+        request: Request<wire::WorkInboxSettlement>,
+    ) -> Result<Response<()>, Status> {
+        work_sessions::settle_inbox(self, request).await
     }
     async fn report_work_session_terminal(
         &self,

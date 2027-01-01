@@ -407,7 +407,20 @@ pub(super) struct TaskInsertion {
     pub item: String,
 }
 
-impl TaskInsertion {
+pub(super) enum CapturedInsertion {
+    Task(TaskInsertion),
+    WorkInstruction {
+        instruction: EntityId,
+        native: String,
+    },
+    WorkInbox {
+        notice: EntityId,
+        attempt: EntityId,
+        native: String,
+    },
+}
+
+impl CapturedInsertion {
     pub(super) fn from_captured(raw: &[u8]) -> Option<Self> {
         #[derive(Deserialize)]
         struct Event {
@@ -445,16 +458,32 @@ impl TaskInsertion {
         }) {
             return None;
         }
-        let marker = params
-            .item
-            .client_id
-            .strip_prefix(AGENT_TASK_INSERTION_PREFIX)?;
-        let operation = EntityId::from_dto(EntityKind::ConversationOperation, marker).ok()?;
-        Some(Self {
-            operation,
-            native: params.thread_id,
-            work: params.turn_id,
-            item: params.item.id,
+        let native = params.thread_id;
+        let marker = params.item.client_id;
+        if let Some(operation) = marker.strip_prefix(AGENT_TASK_INSERTION_PREFIX) {
+            return Some(Self::Task(TaskInsertion {
+                operation: EntityId::from_dto(EntityKind::ConversationOperation, operation).ok()?,
+                native,
+                work: params.turn_id,
+                item: params.item.id,
+            }));
+        }
+        if let Some(instruction) =
+            marker.strip_prefix(chapchoo_domain::WORK_INSTRUCTION_INSERTION_PREFIX)
+        {
+            return Some(Self::WorkInstruction {
+                instruction: EntityId::from_dto(EntityKind::WorkSessionInstruction, instruction)
+                    .ok()?,
+                native,
+            });
+        }
+        let (notice, attempt) = marker
+            .strip_prefix(chapchoo_domain::WORK_INBOX_INSERTION_PREFIX)?
+            .split_once('.')?;
+        Some(Self::WorkInbox {
+            notice: EntityId::from_dto(EntityKind::WorkSessionInbox, notice).ok()?,
+            attempt: EntityId::from_dto(EntityKind::WorkSessionInbox, attempt).ok()?,
+            native,
         })
     }
 }

@@ -121,6 +121,9 @@ impl ToolCancellation {
 pub trait ServerToolBackend: Send + Sync {
     fn authorize<'a>(&'a self, scope: &'a ServerToolScope) -> ServerToolFuture<'a, ()>;
     fn catalog(&self) -> Result<Vec<u8>, ServiceError>;
+    fn catalog_for<'a>(&'a self, _scope: &'a ServerToolScope) -> ServerToolFuture<'a, Vec<u8>> {
+        Box::pin(async { self.catalog() })
+    }
     fn supports_voice_hangup(&self) -> bool {
         false
     }

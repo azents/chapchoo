@@ -45,14 +45,28 @@ pub(super) async fn reserve(
         .await
         .map_err(status)?;
     Ok(Response::new(wire::OptionalWorkSessionStart {
-        reservation: reserved.map(|reservation| wire::WorkSessionStart {
-            session_id: reservation.id,
-            generation_id: reservation.generation,
-            task_id: reservation.task_id,
-            title: reservation.title,
-            goal: reservation.goal,
-            handover: reservation.handover,
-            requested_directory: reservation.requested_directory,
+        reservation: reserved.map(|reservation| {
+            let (resume_target, resume_position) = match reservation.resume {
+                Some((target, position)) => (
+                    Some(wire::NativeTarget {
+                        snapshot_id: target.snapshot.as_str().to_owned(),
+                        native_session_id: target.native_session.as_str().to_owned(),
+                    }),
+                    position.as_ref().map(wire_position),
+                ),
+                None => (None, None),
+            };
+            wire::WorkSessionStart {
+                session_id: reservation.id,
+                generation_id: reservation.generation,
+                task_id: reservation.task_id,
+                title: reservation.title,
+                goal: reservation.goal,
+                handover: reservation.handover,
+                requested_directory: reservation.requested_directory,
+                resume_target,
+                resume_position,
+            }
         }),
     }))
 }
@@ -246,6 +260,50 @@ pub(super) async fn poll_request(
     Ok(Response::new(wire::WorkSessionRequestAnswer { answer }))
 }
 
+pub(super) async fn accept_report(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkSessionReport>,
+) -> Result<Response<wire::WorkSessionReportReceipt>, Status> {
+    use chapchoo_service::{WorkReport, WorkReportKind};
+    control.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let generation = value
+        .generation
+        .ok_or_else(|| Status::invalid_argument("Work session generation is required"))?;
+    let route = generation_route(&generation)?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let event = EventOccurrenceId::parse(value.source_event_id)
+        .map_err(|_| Status::invalid_argument("Native report identity is invalid"))?;
+    let body = chapchoo_domain::ConversationText::parse(value.body)
+        .map_err(|_| Status::invalid_argument("Work session report is invalid"))?;
+    let kind = match wire::WorkSessionReportKind::try_from(value.kind) {
+        Ok(wire::WorkSessionReportKind::Progress) => WorkReportKind::Progress,
+        Ok(wire::WorkSessionReportKind::Question) => WorkReportKind::Question,
+        Ok(wire::WorkSessionReportKind::Result) => WorkReportKind::Result,
+        Ok(wire::WorkSessionReportKind::Failure) => WorkReportKind::Failure,
+        _ => {
+            return Err(Status::invalid_argument(
+                "Work session report kind is required",
+            ));
+        }
+    };
+    let inbox_id = control
+        .service
+        .accept_work_report(
+            scope(route, &authenticated),
+            &generation.generation_id,
+            &WorkReport {
+                event: &event,
+                kind,
+                body: &body,
+            },
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::WorkSessionReportReceipt { inbox_id }))
+}
+
 pub(super) async fn append(
     control: &ConversationCaptureServices,
     request: Request<wire::WorkSessionCapturePiece>,
@@ -315,4 +373,174 @@ pub(super) async fn append(
     Ok(Response::new(wire::CapturePieceResult {
         outcome: Some(outcome),
     }))
+}
+
+fn receiver(
+    value: &wire::WorkInboxReceiver,
+) -> Result<(&wire::WorkSessionRoute, ConversationDeliveryTarget), Status> {
+    let route = value
+        .route
+        .as_ref()
+        .ok_or_else(|| Status::invalid_argument("Main inbox route is required"))?;
+    let raw = value
+        .target
+        .as_ref()
+        .ok_or_else(|| Status::invalid_argument("Main inbox native target is required"))?;
+    let target = ConversationDeliveryTarget {
+        snapshot: snapshot(raw.snapshot_id.clone())?,
+        native_session: NativeConversationId::parse(raw.native_session_id.clone())
+            .map_err(|_| Status::invalid_argument("Main inbox thread is invalid"))?,
+    };
+    Ok((route, target))
+}
+
+pub(super) async fn reserve_inbox(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkInboxReceiver>,
+) -> Result<Response<wire::OptionalWorkInboxNotice>, Status> {
+    control.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let (route, target) = receiver(&value)?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let notice = control
+        .service
+        .reserve_work_inbox(scope(route, &authenticated), &target)
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::OptionalWorkInboxNotice {
+        notice: notice.map(|notice| wire::WorkInboxNotice {
+            id: notice.id,
+            attempt: notice.attempt,
+            task_id: notice.task_id,
+            session_id: notice.session_id,
+            title: notice.title,
+            kind: notice.kind,
+            body: notice.body.as_str().to_owned(),
+        }),
+    }))
+}
+
+pub(super) async fn check_inbox(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkInboxDelivery>,
+) -> Result<Response<wire::WorkInboxEligibility>, Status> {
+    control.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let (route, target) = receiver(
+        value
+            .receiver
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Inbox receiver is required"))?,
+    )?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let allowed = control
+        .service
+        .check_work_inbox(
+            scope(route, &authenticated),
+            &target,
+            &value.id,
+            &value.attempt,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::WorkInboxEligibility { allowed }))
+}
+
+pub(super) async fn settle_inbox(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkInboxSettlement>,
+) -> Result<Response<()>, Status> {
+    use chapchoo_service::WorkInboxOutcome;
+    control.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let delivery = value
+        .delivery
+        .ok_or_else(|| Status::invalid_argument("Main inbox delivery is required"))?;
+    let (route, target) = receiver(
+        delivery
+            .receiver
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Inbox receiver is required"))?,
+    )?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let outcome = match wire::WorkInboxOutcome::try_from(value.outcome) {
+        Ok(wire::WorkInboxOutcome::Inserted) => WorkInboxOutcome::Inserted,
+        Ok(wire::WorkInboxOutcome::HeldBeforeInsertion) => WorkInboxOutcome::HeldBeforeInsertion,
+        Ok(wire::WorkInboxOutcome::Uncertain) => WorkInboxOutcome::Uncertain,
+        _ => return Err(Status::invalid_argument("Main inbox outcome is required")),
+    };
+    control
+        .service
+        .settle_work_inbox(
+            scope(route, &authenticated),
+            &target,
+            &delivery.id,
+            &delivery.attempt,
+            outcome,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(()))
+}
+
+pub(super) async fn claim_instruction(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkSessionGeneration>,
+) -> Result<Response<wire::OptionalWorkInstruction>, Status> {
+    control.admit()?;
+    let credential = actor(&request)?;
+    let generation = request.into_inner();
+    let route = generation_route(&generation)?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let instruction = control
+        .service
+        .claim_work_instruction(scope(route, &authenticated), &generation.generation_id)
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::OptionalWorkInstruction {
+        instruction: instruction.map(|instruction| wire::WorkInstruction {
+            id: instruction.id,
+            text: instruction.text.as_str().to_owned(),
+            author_is_owner: instruction.author_is_owner,
+        }),
+    }))
+}
+
+pub(super) async fn settle_instruction(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkInstructionSettlement>,
+) -> Result<Response<()>, Status> {
+    use chapchoo_service::WorkInboxOutcome;
+    control.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let generation = value
+        .generation
+        .ok_or_else(|| Status::invalid_argument("Work instruction generation is required"))?;
+    let route = generation_route(&generation)?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let outcome = match wire::WorkInboxOutcome::try_from(value.outcome) {
+        Ok(wire::WorkInboxOutcome::Inserted) => WorkInboxOutcome::Inserted,
+        Ok(wire::WorkInboxOutcome::HeldBeforeInsertion) => WorkInboxOutcome::HeldBeforeInsertion,
+        Ok(wire::WorkInboxOutcome::Uncertain) => WorkInboxOutcome::Uncertain,
+        _ => {
+            return Err(Status::invalid_argument(
+                "Work instruction outcome is required",
+            ));
+        }
+    };
+    control
+        .service
+        .settle_work_instruction(
+            scope(route, &authenticated),
+            &generation.generation_id,
+            &value.instruction_id,
+            outcome,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(()))
 }

@@ -49,8 +49,10 @@ pub use computer_resource::{
 pub use conversation::{
     ACTION_PERMISSION_WINDOW_MS, ConversationModelCapabilities, ConversationModelTuning,
     ConversationPermissionMode, ConversationSource, ConversationSpeed, ConversationTarget,
-    ConversationText, EventOccurrenceId, ExistingCodexPath, HarnessSupply,
-    InvalidConversationValue, LaunchCapture, NativeConversationId, SnapshotId, SourcePosition,
+    ConversationText, DELEGATE_WORK_TOOL, DELEGATED_WORK_TOOLS, EventOccurrenceId,
+    ExistingCodexPath, HarnessSupply, INSPECT_WORK_TOOL, INSTRUCT_WORK_TOOL,
+    InvalidConversationValue, LaunchCapture, NativeConversationId, RECOVER_WORK_TOOL, SnapshotId,
+    SourcePosition, WORK_INBOX_INSERTION_PREFIX, WORK_INSTRUCTION_INSERTION_PREFIX,
 };
 mod attachment_input;
 mod attachment_limits;
