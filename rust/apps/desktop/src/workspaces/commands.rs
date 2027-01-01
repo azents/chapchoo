@@ -830,7 +830,7 @@ mod tests {
         let mut former = serde_json::to_value(live)?;
         former["started_seconds"] = serde_json::json!(0);
         runtime.desktop = serde_json::from_value(former)?;
-        runtime.child = Some(live);
+        runtime.children = Some(RuntimeChildren::One(live));
         owner.save()?;
         drop(owner);
         let group = &pending.groups[0];
@@ -840,7 +840,7 @@ mod tests {
             .runtime
             .as_mut()
             .ok_or_else(blocked)?;
-        runtime.child = Some(runtime.desktop);
+        runtime.children = Some(RuntimeChildren::One(runtime.desktop));
         owner.save()?;
         drop(owner);
         for _ in 0..2 {

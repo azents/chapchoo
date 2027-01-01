@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{
     future::Future,
     path::Path,
-    sync::{Mutex as SyncMutex, OnceLock},
+    sync::{Mutex as SyncMutex, OnceLock, Weak},
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -20,6 +20,67 @@ struct Ingress {
     requests: SyncMutex<BTreeMap<String, LiveRequest>>,
     file_changes: SyncMutex<BTreeMap<String, String>>,
     task_inputs: SyncMutex<std::collections::BTreeSet<String>>,
+    signaling: Arc<SyncMutex<super::voice_signal::Gate>>,
+    captions: SyncMutex<Option<CaptionFeed>>,
+}
+
+type ActiveThreadRoutes = BTreeMap<String, Weak<Ingress>>;
+struct ThreadRoutes(SyncMutex<Option<ActiveThreadRoutes>>);
+
+// An owned driver can end while callers still retain LiveThread handles.
+struct RouteDriver(Arc<ThreadRoutes>);
+
+impl Drop for RouteDriver {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+impl ThreadRoutes {
+    fn new() -> Self {
+        Self(SyncMutex::new(Some(BTreeMap::new())))
+    }
+
+    fn register(&self, thread: &NativeConversationId, target: &Arc<Ingress>) -> Result<(), Error> {
+        let mut routes = self.0.lock().map_err(|_| Error::Protocol)?;
+        let routes = routes.as_mut().ok_or(Error::Process)?;
+        routes.retain(|_, route| route.strong_count() != 0);
+        if routes.contains_key(thread.as_str()) {
+            return Err(Error::CaptureConflict);
+        }
+        routes.insert(thread.as_str().to_owned(), Arc::downgrade(target));
+        Ok(())
+    }
+
+    fn record(&self, raw: &str, frame: Value) -> Result<Option<wire::ServerReply>, Error> {
+        let Some(thread) = frame["params"]["threadId"].as_str() else {
+            return Ok(None);
+        };
+        let route = self
+            .0
+            .lock()
+            .map_err(|_| Error::Protocol)?
+            .as_ref()
+            .and_then(|routes| routes.get(thread))
+            .and_then(Weak::upgrade);
+        route.map_or(Ok(None), |ingress| ingress.record(raw, frame))
+    }
+
+    fn close(&self) {
+        let routes = self.0.lock().ok().and_then(|mut routes| routes.take());
+        for ingress in routes
+            .into_iter()
+            .flat_map(BTreeMap::into_values)
+            .filter_map(|route| route.upgrade())
+        {
+            if let Ok(mut feed) = ingress.captions.lock() {
+                *feed = None;
+            }
+            if let Ok(mut gate) = ingress.signaling.lock() {
+                *gate = super::voice_signal::Gate::default();
+            }
+        }
+    }
 }
 
 struct CaptionFeed {
@@ -59,11 +120,12 @@ struct Root {
 #[derive(Clone)]
 pub(in crate::runtime) struct Connection {
     client: Arc<wire::Client>,
-    signaling: std::sync::Weak<SyncMutex<super::voice_signal::Gate>>,
-    captions: std::sync::Weak<SyncMutex<Option<CaptionFeed>>>,
+    routes: Arc<ThreadRoutes>,
     ingress: Arc<Ingress>,
     permissions: PermissionAuthority,
 }
+
+struct InitializedConnection(Connection);
 
 #[derive(Clone, Copy)]
 enum PermissionAuthority {
@@ -89,31 +151,24 @@ impl Connection {
         capture: CaptureLog,
         observations: Arc<Observations>,
     ) -> (Self, impl Future<Output = Result<(), Error>>) {
-        let ingress = Arc::new(Ingress {
-            capture,
-            observations,
-            root: OnceLock::new(),
-            requests: SyncMutex::default(),
-            file_changes: SyncMutex::default(),
-            task_inputs: SyncMutex::default(),
-        });
-        let receive = ingress.clone();
-        let captions = Arc::new(SyncMutex::new(None));
-        let observer = Arc::downgrade(&captions);
-        let signaling = Arc::new(SyncMutex::new(super::voice_signal::Gate::default()));
-        let signal_observer = Arc::downgrade(&signaling);
+        let ingress = Arc::new(Ingress::new(capture, observations));
+        let routes = Arc::new(ThreadRoutes::new());
+        let receive = routes.clone();
+        let route_driver = RouteDriver(routes.clone());
         let (client, driver) = wire::connect_with_requests(read, write, done, move |raw, frame| {
-            receive.record(raw, frame, &captions, &signaling)
+            receive.record(raw, frame)
         });
         (
             Self {
                 client: Arc::new(client),
-                signaling: signal_observer,
-                captions: observer,
+                routes,
                 ingress,
                 permissions: PermissionAuthority::Hosted,
             },
-            driver,
+            async move {
+                let _routes = route_driver;
+                driver.await
+            },
         )
     }
 
@@ -131,6 +186,32 @@ impl Connection {
         initial_key: Option<&str>,
         empty_scope: bool,
     ) -> Result<LiveThread, Error> {
+        let ingress = self.ingress.clone();
+        self.initialize(initial_key)
+            .await?
+            .open(cwd, context, declarations, ingress, empty_scope)
+            .await
+    }
+
+    async fn initialize(self, initial_key: Option<&str>) -> Result<InitializedConnection, Error> {
+        initialize(&self.client, initial_key).await?;
+        Ok(InitializedConnection(self))
+    }
+}
+
+impl InitializedConnection {
+    async fn open(
+        &self,
+        cwd: &Path,
+        context: &NativeContext,
+        declarations: &[&NativeMcpDeclaration],
+        ingress: Arc<Ingress>,
+        empty_scope: bool,
+    ) -> Result<LiveThread, Error> {
+        let connection = Connection {
+            ingress,
+            ..self.0.clone()
+        };
         let existing = match context {
             NativeContext::New => None,
             NativeContext::Resume {
@@ -142,20 +223,19 @@ impl Connection {
                 ..
             } => return Err(Error::CaptureConflict),
         };
-        initialize(&self.client, initial_key).await?;
         let opened = Thread::open(
-            &self.client,
+            &connection.client,
             cwd,
             existing,
             declarations,
-            matches!(self.permissions, PermissionAuthority::Hosted),
+            matches!(connection.permissions, PermissionAuthority::Hosted),
         )
         .await?;
         let id = opened.id;
         let full_access_at_open = opened.full_access;
         if existing.is_none() {
             call(
-                &self.client,
+                &connection.client,
                 ProtocolStage::Session,
                 "thread/name/set",
                 json!({
@@ -165,10 +245,10 @@ impl Connection {
             .await?;
         }
         let (catalogue, permission_modes) = tokio::join!(
-            tokio::time::timeout(Duration::from_secs(5), model_catalog(&self.client)),
+            tokio::time::timeout(Duration::from_secs(5), model_catalog(&connection.client)),
             tokio::time::timeout(
                 Duration::from_secs(5),
-                permissions::discover(&self.client, cwd, id.as_str()),
+                permissions::discover(&connection.client, cwd, id.as_str()),
             ),
         );
         let permission_modes = permission_modes
@@ -191,7 +271,7 @@ impl Connection {
             .find(|choice| Some(&choice.id) == opened.model.as_ref())
             .cloned();
         call(
-            &self.client,
+            &connection.client,
             ProtocolStage::ServerTools,
             "mcpServerStatus/list",
             json!({
@@ -199,33 +279,16 @@ impl Connection {
             }),
         )
         .await?;
-        self.ingress.capture.bind_native(&id)?;
-        let snapshot = self.ingress.capture.snapshot()?;
-        self.ingress
-            .observations
-            .bind(snapshot.clone(), id.clone(), empty_scope)?;
-        self.ingress
-            .root
-            .set(Root {
-                target: NativeTextTarget {
-                    snapshot,
-                    native_session: id.clone(),
-                },
-                insertions: events::Insertions::new(id.clone()),
-                mcp_servers: declarations
-                    .iter()
-                    .map(|declaration| declaration.name().to_owned())
-                    .collect(),
-                activity_sources: super::progress::ToolSources::new(declarations),
-            })
-            .map_err(|_| Error::CaptureConflict)?;
+        connection.ingress.bind(&id, declarations, empty_scope)?;
+        connection.routes.register(&id, &connection.ingress)?;
         if opened.identified_idle {
-            self.ingress
+            connection
+                .ingress
                 .observations
-                .record_initial_app_server_idle(&self.ingress.capture, &id)?;
+                .record_initial_app_server_idle(&connection.ingress.capture, &id)?;
         }
         Ok(LiveThread {
-            connection: self,
+            connection,
             id,
             full_access_at_open,
             cwd: cwd.to_path_buf(),
@@ -240,13 +303,46 @@ impl Connection {
 }
 
 impl Ingress {
-    fn record(
+    fn new(capture: CaptureLog, observations: Arc<Observations>) -> Self {
+        Self {
+            capture,
+            observations,
+            root: OnceLock::new(),
+            requests: SyncMutex::default(),
+            file_changes: SyncMutex::default(),
+            task_inputs: SyncMutex::default(),
+            signaling: Arc::new(SyncMutex::default()),
+            captions: SyncMutex::default(),
+        }
+    }
+
+    fn bind(
         &self,
-        raw: &str,
-        frame: Value,
-        captions: &SyncMutex<Option<CaptionFeed>>,
-        signaling: &SyncMutex<super::voice_signal::Gate>,
-    ) -> Result<Option<wire::ServerReply>, Error> {
+        id: &NativeConversationId,
+        declarations: &[&NativeMcpDeclaration],
+        empty_scope: bool,
+    ) -> Result<(), Error> {
+        self.capture.bind_native(id)?;
+        let snapshot = self.capture.snapshot()?;
+        self.observations
+            .bind(snapshot.clone(), id.clone(), empty_scope)?;
+        self.root
+            .set(Root {
+                target: NativeTextTarget {
+                    snapshot,
+                    native_session: id.clone(),
+                },
+                insertions: events::Insertions::new(id.clone()),
+                mcp_servers: declarations
+                    .iter()
+                    .map(|declaration| declaration.name().to_owned())
+                    .collect(),
+                activity_sources: super::progress::ToolSources::new(declarations),
+            })
+            .map_err(|_| Error::CaptureConflict)
+    }
+
+    fn record(&self, raw: &str, frame: Value) -> Result<Option<wire::ServerReply>, Error> {
         let Some(root) = self.root.get() else {
             return Ok(None);
         };
@@ -256,12 +352,12 @@ impl Ingress {
         let method = frame["method"].as_str().ok_or(Error::Protocol)?;
         if method.starts_with("thread/realtime/") {
             if frame.get("id").is_none() {
-                signaling
+                self.signaling
                     .lock()
                     .map_err(|_| Error::Protocol)?
                     .observe(method, &frame["params"]);
             }
-            let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
+            let mut feed = self.captions.lock().map_err(|_| Error::Protocol)?;
             if let Some(active) = feed.as_mut() {
                 if let Some(delta) = active.lane.observe(&frame) {
                     active.sender.send_modify(|window| window.append(delta));
@@ -531,11 +627,7 @@ impl LiveThread {
         {
             return Err(Error::NotAdmitted);
         }
-        let gate = self
-            .connection
-            .signaling
-            .upgrade()
-            .ok_or(Error::NotAdmitted)?;
+        let gate = &self.connection.ingress.signaling;
         let (reply,answer)=gate.lock().map_err(|_|Error::Protocol)?.begin_with_retirement(&session,retired,||{
             self.connection.client.enqueue("thread/realtime/start",json!({
                 "threadId":self.id(),"realtimeSessionId":session,"version":"v3","outputModality":"audio",
@@ -545,7 +637,7 @@ impl LiveThread {
                 "clientManagedHandoffs":false,"transport":{"type":"webrtc","sdp":offer}
             }))
         })?;
-        let weak = Arc::downgrade(&gate);
+        let weak = Arc::downgrade(gate);
         let cleanup_gate = weak.clone();
         let client = Arc::downgrade(&self.connection.client);
         let id = session.clone();
@@ -627,12 +719,7 @@ impl LiveThread {
             return Err(Error::NotAdmitted);
         }
         let lane = crate::codex_captions::CodexCaptionLane::new(self.id.clone(), session)?;
-        let captions = self
-            .connection
-            .captions
-            .upgrade()
-            .ok_or(Error::NotAdmitted)?;
-        let mut feed = captions.lock().map_err(|_| Error::Protocol)?;
+        let mut feed = ingress.captions.lock().map_err(|_| Error::Protocol)?;
         if feed.as_ref().is_some_and(|f| !f.sender.is_closed()) {
             return Err(Error::NotAdmitted);
         }
@@ -958,5 +1045,165 @@ impl LiveThread {
         } else {
             ingress.observations.with_interactive_work(publish)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_app_server_initialization_opens_two_scoped_work_threads()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, duplex, split};
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let saved = tempfile::tempdir()?;
+            let storage = crate::NativeStorage::open(&saved.path().canonicalize()?)?;
+            let first =
+                CaptureLog::create_work_session(&storage, &format!("WS{}A", "A".repeat(21)))?;
+            let second =
+                CaptureLog::create_work_session(&storage, &format!("WS{}A", "Q".repeat(21)))?;
+            let investigation = storage.workspace().join("investigation");
+            let review = storage.workspace().join("review");
+            std::fs::create_dir(&investigation)?;
+            std::fs::create_dir(&review)?;
+            let (host, fixture) = duplex(16 * 1024);
+            let (read, write) = split(host);
+            let done = CancellationToken::new();
+            let (connection, driver) = Connection::connect(
+                read,
+                write,
+                done.clone(),
+                first.clone(),
+                Arc::new(Observations::default()),
+            );
+            let driver = tokio::spawn(driver);
+            let fixture = tokio::spawn(async move {
+                let (read, mut write) = split(fixture);
+                let mut input = BufReader::new(read).lines();
+                let mut handshakes = 0;
+                let mut directories = Vec::new();
+                while let Some(line) = input.next_line().await? {
+                    let command: Value = serde_json::from_str(&line)?;
+                    let result = match command["method"].as_str() {
+                        Some("initialized") => continue,
+                        Some("initialize") => {
+                            handshakes += 1;
+                            json!({})
+                        }
+                        Some("thread/name/set") => json!({}),
+                        Some("thread/start") => {
+                            let directory =
+                                command["params"]["cwd"].as_str().ok_or("Missing cwd")?;
+                            let name = Path::new(directory)
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .ok_or("Missing session directory")?;
+                            directories.push(directory.to_owned());
+                            json!({"thread":{"id":name},"model":"fixture"})
+                        }
+                        Some(
+                            "model/list"
+                            | "permissionProfile/list"
+                            | "experimentalFeature/list"
+                            | "mcpServerStatus/list",
+                        ) => {
+                            json!({"data":[],"nextCursor":null})
+                        }
+                        Some("configRequirements/read") => json!({"requirements":null}),
+                        _ => return Err("Unexpected App Server method".into()),
+                    };
+                    let mut response = json!({"id":command["id"],"result":result}).to_string();
+                    response.push('\n');
+                    write.write_all(response.as_bytes()).await?;
+                }
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((handshakes, directories))
+            });
+            let main_ingress = connection.ingress.clone();
+            let ready = connection.initialize(None).await?;
+            let left = ready
+                .open(&investigation, &NativeContext::New, &[], main_ingress, true)
+                .await?;
+            let right_ingress = Arc::new(Ingress::new(
+                second.clone(),
+                Arc::new(Observations::default()),
+            ));
+            let right = ready
+                .open(&review, &NativeContext::New, &[], right_ingress, true)
+                .await?;
+            assert_eq!(left.id(), "investigation");
+            assert_eq!(right.id(), "review");
+            assert_eq!(
+                first
+                    .native_session()?
+                    .ok_or("Missing investigation")?
+                    .as_str(),
+                left.id()
+            );
+            assert_eq!(
+                second.native_session()?.ok_or("Missing review")?.as_str(),
+                right.id()
+            );
+            done.cancel();
+            driver.await??;
+            let (handshakes, directories) = fixture.await??;
+            assert_eq!(handshakes, 1);
+            assert_eq!(
+                directories,
+                [investigation.to_string_lossy(), review.to_string_lossy()]
+            );
+            Ok(())
+        })
+        .await?
+    }
+
+    #[test]
+    fn shared_ingress_keeps_sibling_turns_and_retirement_separate()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let saved = tempfile::tempdir()?;
+        let storage = crate::NativeStorage::open(&saved.path().canonicalize()?)?;
+        let make = |id: &str, thread: &NativeConversationId| -> Result<_, Error> {
+            let log = CaptureLog::create_work_session(&storage, id)?;
+            let ingress = Arc::new(Ingress::new(log, Arc::new(Observations::default())));
+            ingress.bind(thread, &[], false)?;
+            Ok(ingress)
+        };
+        let investigation = NativeConversationId::parse("investigation".into())?;
+        let review = NativeConversationId::parse("review".into())?;
+        let first = make(&format!("WS{}A", "A".repeat(21)), &investigation)?;
+        let second = make(&format!("WS{}A", "Q".repeat(21)), &review)?;
+        let routes = ThreadRoutes::new();
+        routes.register(&investigation, &first)?;
+        routes.register(&review, &second)?;
+        assert!(routes.register(&investigation, &second).is_err());
+
+        let notify = |method, thread, status| {
+            let frame = json!({"method": method, "params": {
+                "threadId": thread, "turn": {"id": "same-turn", "status": status}
+            }});
+            routes.record(&frame.to_string(), frame)
+        };
+        notify("turn/started", "investigation", "inProgress")?;
+        notify("turn/started", "review", "inProgress")?;
+        notify("turn/completed", "investigation", "interrupted")?;
+        first.observations.with_work(|turn| {
+            assert_eq!(turn, None);
+            Ok(())
+        })?;
+        second.observations.with_work(|turn| {
+            assert_eq!(turn, Some("same-turn"));
+            Ok(())
+        })?;
+
+        drop(first);
+        assert!(notify("turn/started", "investigation", "inProgress")?.is_none());
+        let mut history = second.capture.begin(&second.capture.snapshot()?, None)?;
+        let event = history.next_event()?.ok_or("Missing review event")?;
+        assert!(event.raw.contains("\"threadId\":\"review\""));
+        assert!(history.next_event()?.is_none());
+        routes.close();
+        assert!(routes.register(&review, &second).is_err());
+        Ok(())
     }
 }

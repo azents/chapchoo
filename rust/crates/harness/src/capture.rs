@@ -1,6 +1,7 @@
 use crate::{Error, NativeStorage};
 use chapchoo_domain::{EventOccurrenceId, NativeConversationId, SnapshotId, SourcePosition};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fmt,
     fs::{self, File, OpenOptions},
@@ -87,7 +88,15 @@ safe_debug!(CaptureLog, CapturedEvent, CaptureBoundary, CapturePass);
 impl CaptureLog {
     /// First captured copy only. Existing source is never overwritten implicitly.
     pub fn create(storage: &NativeStorage) -> Result<Self, Error> {
-        let directory = storage.capture_root().join("current");
+        Self::create_at(storage.capture_root().join("current"))
+    }
+
+    /// Create the first ordered copy for one product work session.
+    pub fn create_work_session(storage: &NativeStorage, session: &str) -> Result<Self, Error> {
+        Self::create_at(work_session_directory(storage, session)?)
+    }
+
+    fn create_at(directory: PathBuf) -> Result<Self, Error> {
         fs::DirBuilder::new()
             .mode(0o700)
             .create(&directory)
@@ -122,7 +131,15 @@ impl CaptureLog {
 
     /// Existing source restoration never creates a replacement or repairs a gap.
     pub fn open(storage: &NativeStorage) -> Result<Self, Error> {
-        let directory = storage.capture_root().join("current");
+        Self::open_at(storage.capture_root().join("current"))
+    }
+
+    /// Restore the capture for the original work session.
+    pub fn open_work_session(storage: &NativeStorage, session: &str) -> Result<Self, Error> {
+        Self::open_at(work_session_directory(storage, session)?)
+    }
+
+    fn open_at(directory: PathBuf) -> Result<Self, Error> {
         if fs::canonicalize(&directory).map_err(|_| Error::CaptureUnavailable)? != directory {
             return Err(Error::CaptureCorrupt);
         }
@@ -537,6 +554,24 @@ impl CapturePass {
         Ok(record)
     }
 }
+fn work_session_directory(storage: &NativeStorage, session: &str) -> Result<PathBuf, Error> {
+    let id = session.strip_prefix("WS").ok_or(Error::CaptureConflict)?;
+    if id.len() != 22
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || !id.ends_with(['A', 'Q', 'g', 'w'])
+    {
+        return Err(Error::CaptureConflict);
+    }
+    let root = storage.capture_root();
+    if fs::canonicalize(&root).map_err(|_| Error::CaptureUnavailable)? != root {
+        return Err(Error::CaptureCorrupt);
+    }
+    // A case-insensitive Mac volume must distinguish all product IDs.
+    Ok(root.join(format!("worker-{:x}", Sha256::digest(id.as_bytes()))))
+}
+
 fn private_file(path: &Path, create: bool) -> Result<File, Error> {
     let mut options = OpenOptions::new();
     options
