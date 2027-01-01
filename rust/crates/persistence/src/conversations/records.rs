@@ -401,7 +401,7 @@ impl Store {
             } else if let Some(failure) = super::task_dispatch::TaskTurnFailure::from_captured(&pair.raw) {
                 super::task_dispatch::attribute_task_failure!(connection, dialect, id, pair, failure);
             }
-            project_records!(connection, dialect, id, pair, records);
+            project_records!(connection, dialect, id, pair.snapshot, pair.position.ordinal(), records);
             diesel::sql_query(
                 dialect.query(
                     "UPDATE conversations SET source_ordinal=?,source_event_id=? WHERE id=?",

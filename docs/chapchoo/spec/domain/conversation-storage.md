@@ -817,6 +817,14 @@ capture ordinal and within-event index order records, not lexical native IDs.
 Field omission preserves content, replacement clears or replaces it and append
 adds only the actual new content. Original raw events remain separately retained.
 
+App Server history gives each captured item one row keyed by turn and item ID.
+Start and completion update that row. Commands retain the input, output and
+available timing and exit data. Reasoning rows expose only provider summaries.
+Unknown item types retain a name and status. Turn transitions have separate
+notices alongside the current foreground state. An authorized page read can
+fill missing rows for formerly unprojected completed items in the same snapshot.
+It uses their original ordinals and preserves existing rows, raw pairs and cursors.
+
 The internal conversation service decodes retained ACP v2 events and live App
 Server events and checks the DB-bound native session. It normalizes typed utterances,
 activity, formal content, foreground and request facts without inventing live

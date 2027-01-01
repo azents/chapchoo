@@ -166,7 +166,9 @@ the content width, including while waiting for Mac approval. The Activity
 sheet shows eligible Computer controls, execution settings, a work summary and up to five recent records.
 Recent records and Full History use the same row with a kind icon, a preview
 from the captured content or tool input, and any recorded status. A recent row opens
-Full History with the selected record expanded. History reads oldest to newest
+Full History with the selected record expanded. Both lists keep a single line
+per item, including reasoning without a summary and unfamiliar types. Expanded
+commands show available timing, output and exit code. History reads oldest to newest
 and opens at the latest record by default. Details expand inline. Messages
 have an Agent-colored leading rule. Empty records have no disclosure control. The original attachment viewer uses native image
 zoom or system preview.

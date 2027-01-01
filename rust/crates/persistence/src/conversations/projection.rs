@@ -119,13 +119,13 @@ pub(super) fn validate(records: &[ConversationRecordUpdate]) -> Result<Vec<u8>, 
 }
 
 macro_rules! project_records {
-    ($connection:expr,$dialect:expr,$id:expr,$pair:expr,$records:expr)=>{{
+    ($connection:expr,$dialect:expr,$id:expr,$snapshot:expr,$ordinal:expr,$records:expr)=>{{
         for (index,record) in $records.iter().enumerate() {
             let index=i64::try_from(index).map_err(|_|StoreError::InvalidInput)?;
             diesel::sql_query($dialect.query("INSERT INTO conversation_records(conversation_id,source_snapshot,record_kind,native_id,first_ordinal,first_index,updated_ordinal) VALUES(?,?,?,?,?,?,?) ON CONFLICT(conversation_id,record_kind,native_id) DO UPDATE SET updated_ordinal=excluded.updated_ordinal"))
-                .bind::<IdentitySql,_>($id).bind::<Text,_>($pair.snapshot.as_str()).bind::<Text,_>(record.kind.database())
-                .bind::<Text,_>(&record.native_id).bind::<BigInt,_>($pair.position.ordinal()).bind::<BigInt,_>(index)
-                .bind::<BigInt,_>($pair.position.ordinal()).execute($connection).await?;
+                .bind::<IdentitySql,_>($id).bind::<Text,_>($snapshot.as_str()).bind::<Text,_>(record.kind.database())
+                .bind::<Text,_>(&record.native_id).bind::<BigInt,_>($ordinal).bind::<BigInt,_>(index)
+                .bind::<BigInt,_>($ordinal).execute($connection).await?;
             for field in &record.fields {
                 let (bytes,append)=match &field.change {
                     $crate::conversations::ConversationFieldChange::Replace(bytes)=>(bytes,false),
@@ -137,7 +137,7 @@ macro_rules! project_records {
                 let query=format!("INSERT INTO conversation_record_fields(conversation_id,record_kind,native_id,field_name,content,updated_ordinal) VALUES(?,?,?,?,?,?) ON CONFLICT(conversation_id,record_kind,native_id,field_name) DO UPDATE SET content={merge},updated_ordinal=excluded.updated_ordinal");
                 diesel::sql_query($dialect.query(&query)).bind::<IdentitySql,_>($id)
                     .bind::<Text,_>(record.kind.database()).bind::<Text,_>(&record.native_id).bind::<Text,_>(field.field.database())
-                    .bind::<Binary,_>(bytes).bind::<BigInt,_>($pair.position.ordinal()).execute($connection).await?;
+                    .bind::<Binary,_>(bytes).bind::<BigInt,_>($ordinal).execute($connection).await?;
                 if !append {
                     diesel::sql_query($dialect.query("DELETE FROM conversation_field_extents WHERE conversation_id=? AND record_kind=? AND native_id=? AND field_name=?"))
                         .bind::<IdentitySql,_>($id).bind::<Text,_>(record.kind.database()).bind::<Text,_>(&record.native_id).bind::<Text,_>(field.field.database()).execute($connection).await?;
@@ -172,6 +172,22 @@ struct FieldRow {
     #[diesel(sql_type=BigInt)]
     bytes: i64,
 }
+#[derive(diesel::QueryableByName)]
+struct Boundary {
+    #[diesel(sql_type=BigInt)]
+    ordinal: i64,
+}
+
+#[derive(diesel::QueryableByName)]
+struct Original {
+    #[diesel(sql_type=BigInt)]
+    ordinal: i64,
+    #[diesel(sql_type=Binary)]
+    raw_event: Vec<u8>,
+}
+
+type RecoverRecord = fn(&NativeConversationId, &[u8]) -> Option<ConversationRecordUpdate>;
+
 impl Store {
     pub async fn conversation_latest_plan<'a>(
         &self,
@@ -218,6 +234,19 @@ impl Store {
         read: &ConversationRegionRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationRecordMetadata>, StoreError> {
+        self.conversation_region_with_recovery(actor, read, now, None)
+            .await
+    }
+
+    /// Fill missing rows only in the authorized page. The original capture and cursor
+    /// stay immutable, so a history read cannot replay an input or a tool.
+    pub async fn conversation_region_with_recovery<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        read: &ConversationRegionRead<'_>,
+        now: i64,
+        recover: Option<RecoverRecord>,
+    ) -> Result<Vec<ConversationRecordMetadata>, StoreError> {
         if !(1..=25).contains(&read.limit)
             || read.before.is_some_and(|a| a.ordinal < 1 || a.index < 0)
         {
@@ -240,6 +269,49 @@ impl Store {
             }
             if row.source_snapshot.as_deref() != Some(read.snapshot.as_str()) {
                 return Err(StoreError::Conflict);
+            }
+            if let (Some(recover), Some(native)) = (recover, row.native_session_id) {
+                let native =
+                    NativeConversationId::parse(native).map_err(|_| StoreError::Integrity)?;
+                // Only empty projections can be missing. Bound the scan by the existing
+                // page and load large payloads one at a time.
+                let lower=diesel::sql_query(dialect.query("SELECT first_ordinal AS ordinal FROM conversation_records WHERE conversation_id=? AND source_snapshot=? AND first_ordinal<? ORDER BY first_ordinal DESC,first_index DESC LIMIT 1 OFFSET ?"))
+                    .bind::<IdentitySql,_>(id).bind::<Text,_>(read.snapshot.as_str()).bind::<BigInt,_>(anchor.ordinal)
+                    .bind::<BigInt,_>(read.limit-1).get_result::<Boundary>(connection).await.optional()?.map_or(0,|r|r.ordinal);
+                let mut before = anchor.ordinal;
+                let mut remaining = read.limit;
+                while remaining > 0 {
+                    let Some(original) = diesel::sql_query(dialect.query(
+                        "SELECT p.ordinal,p.raw_event FROM conversation_event_pairs p
+                         WHERE p.conversation_id=? AND p.source_snapshot=? AND p.ordinal<? AND p.ordinal>?
+                         AND p.normalized_event=? AND NOT EXISTS
+                         (SELECT 1 FROM conversation_records r WHERE r.conversation_id=p.conversation_id AND r.first_ordinal=p.ordinal)
+                         ORDER BY p.ordinal DESC LIMIT 1"))
+                        .bind::<IdentitySql,_>(id).bind::<Text,_>(read.snapshot.as_str())
+                        .bind::<BigInt,_>(before).bind::<BigInt,_>(lower).bind::<Binary,_>(b"[]".as_slice())
+                        .get_result::<Original>(connection).await.optional()? else { break; };
+                    before = original.ordinal;
+                    let Some(record) = recover(&native, &original.raw_event) else {
+                        continue;
+                    };
+                    let exists=diesel::sql_query(dialect.query("SELECT first_ordinal AS ordinal FROM conversation_records WHERE conversation_id=? AND record_kind=? AND native_id=?"))
+                        .bind::<IdentitySql,_>(id).bind::<Text,_>(record.kind.database()).bind::<Text,_>(&record.native_id)
+                        .get_result::<Boundary>(connection).await.optional()?;
+                    if exists.is_some() {
+                        continue;
+                    }
+                    let records = [record];
+                    validate(&records)?;
+                    project_records!(
+                        connection,
+                        dialect,
+                        id,
+                        read.snapshot,
+                        original.ordinal,
+                        records
+                    );
+                    remaining -= 1;
+                }
             }
             let rows=diesel::sql_query(dialect.query("SELECT record_kind,native_id,first_ordinal,first_index,updated_ordinal FROM conversation_records WHERE conversation_id=? AND source_snapshot=? AND (first_ordinal<? OR (first_ordinal=? AND first_index<?)) ORDER BY first_ordinal DESC,first_index DESC LIMIT ?"))
                 .bind::<IdentitySql,_>(id).bind::<Text,_>(read.snapshot.as_str())

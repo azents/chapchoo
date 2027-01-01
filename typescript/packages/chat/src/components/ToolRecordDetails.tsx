@@ -1,7 +1,7 @@
 "use client";
 import { decodeGitHubCommentResult } from "@chapchoo/web-core/conversation-decode";
 import { Button, CopyButton, Stack, Text } from "@mantine/core";
-import { recordInput, toolKind } from "../recordPresentation";
+import { commandOutput, recordInput, toolKind } from "../recordPresentation";
 import classes from "./ConversationRecord.module.css";
 import type { ChatCopy } from "../copy";
 import type { ConversationRecord } from "@chapchoo/web-core/conversation-types";
@@ -67,6 +67,7 @@ export function ToolRecordDetails({
 }): ReactElement {
   const kind = toolKind(record.toolKind);
   const input = recordInput(record);
+  const output = commandOutput(record);
   const command = kind === "execute" ? (input.command ?? input.cmd) : void 0;
   const path = record.locations[0]?.path ?? input.path ?? input.file_path;
   const subject =
@@ -136,7 +137,36 @@ export function ToolRecordDetails({
       {record.toolOutput ? (
         <section aria-label={copy.toolOutput}>
           <div className={classes.outputLabel}>{copy.toolOutput}</div>
-          <pre>{record.toolOutput.json}</pre>
+          {output ? (
+            <>
+              <div className={classes.detailBar}>
+                <span>
+                  {[
+                    output.startedAtMs === null
+                      ? null
+                      : new Date(output.startedAtMs).toLocaleTimeString(),
+                    output.durationMs === null
+                      ? null
+                      : (output.durationMs / 1000).toLocaleString(undefined, {
+                          style: "unit",
+                          unit: "second",
+                          maximumFractionDigits: 3,
+                        }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                {output.exitCode !== null ? (
+                  <span>
+                    {copy.records.exitCode} {output.exitCode}
+                  </span>
+                ) : null}
+              </div>
+              <pre>{output.aggregatedOutput}</pre>
+            </>
+          ) : (
+            <pre>{record.toolOutput.json}</pre>
+          )}
         </section>
       ) : null}
       {children}

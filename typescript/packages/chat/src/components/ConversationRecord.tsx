@@ -40,6 +40,20 @@ export function recordTitle(record: Record, copy: ChatCopy): string {
   if (record.kind === "assistant") {
     return copy.records.output;
   }
+  if (record.nativeId.startsWith("app-server:") && record.kind === "tool") {
+    if (record.title === "webSearch") return copy.records.webSearch;
+    if (record.title === "imageView") return copy.records.imageView;
+  }
+  if (record.kind === "notice") {
+    if (record.title === "turn") return copy.records.turn;
+    if (record.title === "thread/status/changed") return copy.records.idle;
+    if (record.nativeId.startsWith("app-server:")) {
+      if (record.title === "contextCompaction")
+        return copy.records.contextCompaction;
+      if (record.title === "plan") return copy.records.plan;
+      return copy.records.otherEvent;
+    }
+  }
   if (record.kind === "tool") {
     return copy.records.kinds[toolKind(record.toolKind)];
   }
@@ -56,6 +70,23 @@ export function recordTitle(record: Record, copy: ChatCopy): string {
             : copy.notice)
   );
 }
+function summaryText(record: Record, copy: ChatCopy): string {
+  const preview = recordPreview(record);
+  if (record.kind === "thought" && !preview && record.status === "completed")
+    return copy.records.noSummary;
+  if (record.kind === "notice") {
+    if (record.title === "turn") {
+      if (preview === "inProgress") return copy.records.started;
+      if (preview === "interrupted") return copy.records.interrupted;
+      return nativeStatus(copy, preview);
+    }
+    if (record.title === "thread/status/changed") return "";
+    if (recordTitle(record, copy) === copy.records.otherEvent)
+      return record.title ?? preview;
+  }
+  return preview;
+}
+
 function RecordSummary({
   record,
   copy,
@@ -100,7 +131,7 @@ function RecordSummary({
         <span
           className={`${classes.preview} ${kind === "execute" ? classes.mono : ""}`}
         >
-          {recordPreview(record)}
+          {summaryText(record, copy)}
         </span>
       </span>
       {record.status ? (

@@ -95,13 +95,43 @@ struct WorkRecordPresentation {
         text = message
       } else {
         let tool = Self.tool(field(.kind))
-        title = field(.kind) == nil ? capturedTitle ?? tool.title : tool.title
+        switch capturedTitle {
+        case "webSearch": title = String(localized: "Web search")
+        case "imageView": title = String(localized: "Image viewed")
+        default: title = field(.kind) == nil ? capturedTitle ?? tool.title : tool.title
+        }
         symbol = tool.symbol
         text = command ?? path ?? input?.subject ?? content
       }
     case .thought:
       title = capturedTitle ?? record.title
       symbol = "sparkle"
+      if content == nil && field(.status) == "completed" { text = String(localized: "No summary") }
+    case .notice:
+      switch capturedTitle {
+      case "turn":
+        title = String(localized: "Work")
+        switch content {
+        case "inProgress": text = String(localized: "Started")
+        case "completed": text = String(localized: "Completed")
+        case "failed": text = String(localized: "Failed")
+        case "interrupted": text = String(localized: "Interrupted")
+        default: break
+        }
+      case "thread/status/changed":
+        title = String(localized: "Idle")
+        text = nil
+      case "contextCompaction": title = String(localized: "Context compacted")
+      case "plan": title = String(localized: "Plan")
+      default:
+        if record.metadata.nativeID.hasPrefix("app-server:") {
+          title = String(localized: "Other event")
+          text = capturedTitle
+        } else {
+          title = capturedTitle ?? record.title
+        }
+      }
+      symbol = "square.stack"
     case .plan:
       title = capturedTitle ?? record.title
       symbol = "checklist"

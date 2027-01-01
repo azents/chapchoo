@@ -123,3 +123,20 @@ for (const [story, label] of [
     );
   });
 }
+
+test("history keeps summary-free thoughts, unfamiliar items and command results", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    "/iframe.html?id=chat-record-presentation--default&viewMode=story",
+  );
+  await expect(page.getByText("요약 없음", { exact: true })).toBeVisible();
+  await expect(page.getByText("workspaceSync", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: /echo ready/ })
+    .first()
+    .click();
+  await expect(page.getByText("종료 코드 0", { exact: true })).toBeVisible();
+  await expect(page.getByText("ready", { exact: true })).toBeVisible();
+});
