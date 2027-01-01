@@ -22,6 +22,7 @@ pub use conversations::{
     ConversationResultReference, IndependentAttachmentInsertion, IndependentInputKey,
     IndependentInputParent, InputAdmissionPolicy, OwnerInputEpoch,
 };
+pub use conversations::{DEFAULT_WORK_SESSION_LIMIT, WorkSessionAssignment, WorkSessionSummary};
 pub use conversations::{QueuedInputCursor, QueuedInputEntry};
 mod creation_results;
 mod delivery;
