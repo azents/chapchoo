@@ -52,7 +52,7 @@ final class ChatModel {
   private(set) var operationError: String?
   private(set) var activityReadFailed = false
 
-  private(set) var scrollingTo: String?
+  var scrollingTo: String?
   var original: AttachmentPreview?
   var draft: String {
     get { state.draft }

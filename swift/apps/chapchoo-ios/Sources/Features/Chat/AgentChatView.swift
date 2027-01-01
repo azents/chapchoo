@@ -115,6 +115,29 @@ struct AgentChatView: View {
     }
   }
 
+  private func positionOpeningMessage() {
+    guard let id = model.scrollingTo, !jumpRequested,
+      !scroll.following || id == model.unreadMarker
+    else { return }
+    if id == model.visibleMessages.last?.id, id == model.unreadMarker {
+      // Keep the latest row onscreen until SwiftUI measures it.
+      guard let frame = receiptFrames.items[id], let receiptBounds else {
+        if !scroll.following { scroll.follow() }
+        return
+      }
+      if frame.height + ChapchooTheme.contentPadding <= receiptBounds.upperBound
+        - receiptBounds.lowerBound
+      {
+        model.scrollingTo = nil
+        scroll.follow()
+        return
+      }
+    }
+    model.scrollingTo = nil
+    scroll.beginReading()
+    scroll.position.scrollTo(id: id, anchor: .top)
+  }
+
   private func observeReadableMessages() {
     guard scenePhase == .active, model.notificationState != nil,
       !navigationVisible, !details, !settings, !activity, !savedReplies,
@@ -218,7 +241,10 @@ struct AgentChatView: View {
     } action: {
       viewportHeight = $0
     }
-    .onChange(of: receiptBounds) { observeReadableMessages() }
+    .onChange(of: receiptBounds) {
+      positionOpeningMessage()
+      observeReadableMessages()
+    }
     .chapchooCanvas()
     .navigationBarTitleDisplayMode(.inline)
     .toolbar(isCompact ? .hidden : .visible, for: .navigationBar)
@@ -585,6 +611,7 @@ struct AgentChatView: View {
       .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
       .onPreferenceChange(ReceiptFramePreference.self) { frames in
         receiptFrames.items = frames
+        positionOpeningMessage()
         if let notification, notificationIsVisible(notification) {
           finishNotification(notification.id, true)
         }
@@ -632,18 +659,7 @@ struct AgentChatView: View {
       }
     )
     .onChange(of: scroll.readingAnchor) { model.visibleAnchorChanged(scroll.readingAnchor) }
-    .onChange(of: model.scrollingTo, initial: true) {
-      if let id = model.scrollingTo, !jumpRequested,
-        !scroll.following || id == model.unreadMarker
-      {
-        if id == model.visibleMessages.last?.id, id == model.unreadMarker {
-          scroll.follow()
-        } else {
-          scroll.beginReading()
-          scroll.position.scrollTo(id: id, anchor: .top)
-        }
-      }
-    }
+    .onChange(of: model.scrollingTo, initial: true) { positionOpeningMessage() }
     .onChange(of: model.verifiedJumpTail?.id) { observeReadableMessages() }
     .onChange(of: model.notificationState) { observeReadableMessages() }
     .onChange(of: model.state.conversationID, initial: true) { refreshSavedReplies() }
