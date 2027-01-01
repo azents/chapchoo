@@ -458,6 +458,16 @@ func changesRequireReadinessAndRejectRetiredOwners() async throws {
   #expect(!scroll.unseen)
 }
 
+@Test func readingCancelsAnUnmeasuredJumpBeforeTheRowArrives() {
+  var scroll = TranscriptScroll(selected: "older")
+  scroll.follow(measuring: "latest")
+  #expect(scroll.position.viewID(type: String.self) == "latest")
+  #expect(scroll.measuring == "latest")
+  scroll.updateReadingGesture(atBottom: false)
+  #expect(scroll.measuring == nil)
+  #expect(!scroll.following)
+}
+
 @Test func sendingWhileReadingResumesFollowingThroughReceiptAndReply() {
   var scroll = TranscriptScroll()
   scroll.beginReading()

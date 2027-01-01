@@ -939,8 +939,13 @@ final class ConnectedChatTests: XCTestCase {
     XCTAssertFalse(unseen.exists && unseen.isHittable)
     capture("Reading earlier replies", in: app)
     jump.tap()
-    XCTAssertTrue(unseen.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    guard unseen.wait(for: \.isHittable, toEqual: true, timeout: 10) else {
+      capture("Jump missed the latest reply", in: app)
+      XCTFail("The jump stopped before the reply received while reading history.")
+      return
+    }
     XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+    XCTAssertLessThanOrEqual(unseen.frame.maxY, composer.frame.minY)
     XCTAssertEqual(unseen.frame.minX, leading, accuracy: 1)
 
     let reply = (1...85).map { "Line \($0) with text behind the floating controls" }.joined(

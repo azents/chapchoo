@@ -5,6 +5,7 @@ struct TranscriptScroll {
   var position: ScrollPosition
   private(set) var following: Bool
   private(set) var unseen = false
+  private(set) var measuring: String?
 
   init(selected: String? = nil) {
     following = selected == nil
@@ -17,17 +18,24 @@ struct TranscriptScroll {
     following ? nil : position.viewID(type: String.self)
   }
 
-  mutating func follow() {
+  mutating func follow(measuring id: String? = nil) {
     following = true
     unseen = false
-    position.scrollTo(edge: .bottom)
+    measuring = id
+    if let id {
+      position.scrollTo(id: id, anchor: .bottom)
+    } else {
+      position.scrollTo(edge: .bottom)
+    }
   }
 
   mutating func beginReading() {
+    measuring = nil
     following = false
   }
 
   mutating func updateReadingGesture(atBottom: Bool) {
+    measuring = nil
     if atBottom {
       following = true
       unseen = false
