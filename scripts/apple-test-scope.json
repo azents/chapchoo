@@ -70,9 +70,9 @@
     "reason": "Existing iOS app-hosted Swift suite. Extract portable additions from the app target."
   },
   "swift/apps/chapchoo-ios/Tests/ChatReadTests.swift": {
-    "tests": 33,
-    "lines": 680,
-    "reason": "The iOS app owns notification routing and Chat state on the main actor. Exercise verified message opening, protected replies, generated RPC acceptance, and release of the native retry action at its upload deadline. The history test uses the iOS app bundle to verify localized missing summaries and the native presentation of unfamiliar running items."
+    "tests": 34,
+    "lines": 689,
+    "reason": "The iOS app owns notification routing and Chat state on the main actor. Exercise jump cancellation before SwiftUI measures the latest row, verified message opening, protected replies, generated RPC acceptance, and release of the native retry action at its upload deadline. The history test uses the iOS app bundle to verify localized missing summaries and the native presentation of unfamiliar running items."
   },
   "swift/apps/chapchoo-ios/Tests/ChatUploadTests.swift": {
     "tests": 10,

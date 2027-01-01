@@ -613,6 +613,9 @@ struct AgentChatView: View {
       .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
       .onPreferenceChange(ReceiptFramePreference.self) { frames in
         receiptFrames.items = frames
+        if let id = scroll.measuring, let frame = frames[id], frame.height > 0 {
+          withAnimation(reduceMotion ? nil : .easeInOut) { scroll.follow() }
+        }
         positionOpeningMessage()
         if let notification, notificationIsVisible(notification) {
           finishNotification(notification.id, true)
@@ -707,11 +710,11 @@ struct AgentChatView: View {
           jumpRequested = true
           // Resolve the lazy stack against an actual row before following
           // the trailing padding that keeps it above the composer.
-          let latest = model.visibleMessages.last?.id
-          withAnimation(reduceMotion ? nil : .easeInOut, completionCriteria: .removed) {
-            scroll.follow(endID: latest)
-          } completion: {
-            if scroll.following { scroll.follow() }
+          let unmeasured = model.visibleMessages.last.flatMap {
+            receiptFrames.items[$0.id] == nil ? $0.id : nil
+          }
+          withAnimation(reduceMotion ? nil : .easeInOut) {
+            scroll.follow(measuring: unmeasured)
           }
           observeReadableMessages()
         } label: {
