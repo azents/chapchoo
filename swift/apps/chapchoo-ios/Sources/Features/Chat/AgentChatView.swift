@@ -571,6 +571,16 @@ struct AgentChatView: View {
         }
       }
       .scrollTargetLayout()
+      .overlay(alignment: .top) {
+        // Mount after deceleration so a prepend keeps the current row anchored.
+        if gestureHead == nil, model.hasOlder, let first = model.visibleMessages.first {
+          Color.clear.frame(height: 1)
+            .onScrollVisibilityChange { visible in
+              if visible { model.readOlder() }
+            }
+            .id(first.id)
+        }
+      }
       .padding(.top, ChapchooTheme.contentPadding)
       .padding(.bottom, bottomInset + ChapchooTheme.contentPadding)
       .onPreferenceChange(ReceiptFramePreference.self) { frames in
@@ -600,7 +610,7 @@ struct AgentChatView: View {
           .allowsHitTesting(false)
       }
     }
-    .onScrollPhaseChange { previous, phase, context in
+    .onScrollPhaseChange { _, phase, _ in
       if phase == .interacting
         || (phase == .decelerating && gestureHead == nil && !jumpRequested)
       {
@@ -609,14 +619,6 @@ struct AgentChatView: View {
         gestureHead = model.visibleMessages.last?.order
         observeReadableMessages()
       } else if phase == .idle {
-        // Wait for the swipe to settle so the lazy stack can keep the visible row anchored.
-        let geometry = context.geometry
-        if previous == .interacting || previous == .decelerating,
-          geometry.contentOffset.y + geometry.contentInsets.top <= 64,
-          !jumpRequested, taskReport == nil, model.hasOlder
-        {
-          model.readOlder()
-        }
         observeReadableMessages()
         gestureHead = nil
       }
@@ -634,8 +636,12 @@ struct AgentChatView: View {
       if let id = model.scrollingTo, !jumpRequested,
         !scroll.following || id == model.unreadMarker
       {
-        scroll.beginReading()
-        scroll.position.scrollTo(id: id, anchor: .top)
+        if id == model.visibleMessages.last?.id, id == model.unreadMarker {
+          scroll.follow()
+        } else {
+          scroll.beginReading()
+          scroll.position.scrollTo(id: id, anchor: .top)
+        }
       }
     }
     .onChange(of: model.verifiedJumpTail?.id) { observeReadableMessages() }

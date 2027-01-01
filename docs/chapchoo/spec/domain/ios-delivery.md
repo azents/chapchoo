@@ -104,6 +104,9 @@ Chat keeps the scroll viewport behind the measured header and composer.
 Rows remain mounted through both fades and the last line clears the composer. The centered
 return button stays hidden during bottom overscroll. Chat follows the bottom
 when sending a message and as replies arrive.
+When the top of the loaded transcript is visible, Chat requests the previous
+page. Each new oldest receipt renews this trigger. Short pages fill the screen
+without a swipe and the first unread receipt keeps its marker.
 While following latest, live messages slide up 10 pt over 320 ms with the
 [same curve as web](conversation-web.md#transcript-transitions). Restored
 messages, older pages and the receipt of a visible pending message enter
@@ -116,7 +119,7 @@ offers New events while the reader inspects earlier records.
 [Chat Markdown](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/MarkdownContent.swift)
 uses a [native GFM parser](../../../../swift/apps/chapchoo-ios/Sources/DesignSystem/MarkdownDocument.swift)
 for messages, retained prose, request descriptions and task documents.
-Quotes use a leading rule and inset. Tables scroll horizontally. Headings,
+Quotes use a leading rule and inset. Tables scroll horizontally. Cells wrap at 220 pt. Each row aligns cells at the top and reserves the full height of its tallest cell. Headings,
 nested lists, read-only task markers, code, emphasis, links, strikethrough and
 footnotes retain their structure. User bubbles preserve soft line breaks,
 including while pending. Agent prose follows Markdown line breaks.

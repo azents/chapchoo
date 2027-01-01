@@ -567,6 +567,7 @@ final class ChatModel {
         try Task.checkCancellation()
         guard !lostAccess, session.isCurrent(active), page.conversationID == state.conversationID
         else { return }
+        guard state.messages.first?.id == before.id else { return }
         if page.messages.isEmpty { reachedStart = true }
         let orders = Set(state.messages.map(\.order))
         state.messages.insert(

@@ -90,9 +90,9 @@
     "reason": "The paired iOS Client enters a disposable Mac relay connection with its native registration and generated Swift transport. The test verifies rejection of the old writer before a versioned attached input piece."
   },
   "swift/apps/chapchoo-ios/Tests/MarkdownTests.swift": {
-    "tests": 5,
-    "lines": 112,
-    "reason": "Verify SwiftUI attributed link styles and render both appearances using the iOS asset catalog and ImageRenderer."
+    "tests": 6,
+    "lines": 132,
+    "reason": "Verify SwiftUI attributed link styles and render both appearances using the iOS asset catalog and ImageRenderer. Measure wrapped table rows in UIHostingController at standard and accessibility text sizes."
   },
   "swift/apps/chapchoo-ios/Tests/NotificationProtectionTests.swift": {
     "tests": 4,
@@ -111,8 +111,8 @@
   },
   "swift/apps/chapchoo-ios/UITests/ConnectedChatTests.swift": {
     "tests": 1,
-    "lines": 1105,
-    "reason": "XCTest checks the iOS status and transcript geometry, history navigation, and connected Chat recovery using the versioned owner RPC fixture."
+    "lines": 1118,
+    "reason": "XCTest checks the iOS status and transcript geometry, history navigation, and connected Chat recovery using the versioned owner RPC fixture. The simulator checks automatic page loading against the measured SwiftUI viewport and the visible unread marker."
   },
   "swift/apps/chapchoo-ios/UITests/ServerEntryTests.swift": {
     "tests": 2,

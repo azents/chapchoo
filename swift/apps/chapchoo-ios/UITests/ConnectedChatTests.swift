@@ -30,7 +30,7 @@ private struct ConnectedChatFixture: RegistrableRPCService {
   static let agent = "Chapchoo"
   static let otherAgent = "Corgi"
   static let alternateAgent = "Bichon"
-  static let history = (1...10).map { "Past message \($0)" }
+  static let history = (1...31).map { "Past message \($0)" }
   static let body = "The full message includes its final sentence."
   static let historyMessage = "Fixture: check the workspace"
   static let historyCommand = "pwd"
@@ -319,7 +319,8 @@ private struct ConnectedChatFixture: RegistrableRPCService {
         var state = Chapchoo_Conversations_AgentNotificationState()
         state.agentID = id
         state.conversationID = "fixture-conversation"
-        let count = Int64(1 + availability.replies.withLock { $0.count })
+        let count =
+          id == "fixture-corgi" ? 1 : Int64(1 + availability.replies.withLock { $0.count })
         state.readThrough = Int64(Self.history.count)
         if id == "fixture-corgi" {
           state.firstUnread.order = state.readThrough + 1
@@ -347,7 +348,9 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       guard (1...25).contains(input.limit) else {
         throw RPCError(code: .invalidArgument, message: "Invalid transcript page size")
       }
-      let messages = Self.history + [Self.body] + availability.replies.withLock { $0 }
+      let replies =
+        input.scope.agentID == "fixture-corgi" ? [] : availability.replies.withLock { $0 }
+      let messages = Self.history + [Self.body] + replies
       let head = input.cachedHead
       let verified =
         input.hasCachedHead && head.order > 0 && head.order <= Int64(messages.count)
@@ -355,7 +358,9 @@ private struct ConnectedChatFixture: RegistrableRPCService {
       let range: Range<Int>
       if case .before(let order) = input.window {
         availability.historyReads.withLock { $0 += 1 }
-        range = 0..<(Int(order) - 1)
+        let end = Int(order) - 1
+        let size = end == Self.history.count ? 1 : 20
+        range = max(0, end - size)..<end
       } else {
         range = (verified ? Int(head.order) : Self.history.count)..<messages.count
       }
@@ -873,6 +878,10 @@ final class ConnectedChatTests: XCTestCase {
   {
     let transcript = app.scrollViews["chat-transcript"]
     let composer = app.textViews["message-composer"]
+    XCTAssertTrue(
+      app.staticTexts["Past message 30"].wait(for: \.isHittable, toEqual: true, timeout: 10))
+    let initialReads = availability.historyReads.withLock { $0 }
+    XCTAssertGreaterThanOrEqual(initialReads, 2)
     let leading = app.staticTexts[ConnectedChatFixture.body].frame.minX
     XCTAssertGreaterThan(leading, transcript.frame.minX)
     let jump = app.buttons["View new messages"]
@@ -901,16 +910,16 @@ final class ConnectedChatTests: XCTestCase {
     transcript.swipeUp()
     let down = app.buttons["Scroll down"]
     XCTAssertFalse(down.exists)
-    XCTAssertEqual(availability.historyReads.withLock { $0 }, 0)
+    XCTAssertEqual(availability.historyReads.withLock { $0 }, initialReads)
     transcript.swipeDown()
     XCTAssertTrue(down.waitForExistence(timeout: 5))
     XCTAssertEqual(down.frame.midX, transcript.frame.midX, accuracy: 1)
     capture("Return to latest", in: app)
-    let first = app.staticTexts[ConnectedChatFixture.body]
-    for _ in 0..<4 where availability.historyReads.withLock({ $0 }) == 0 {
+    let first = app.staticTexts["Past message 11"]
+    for _ in 0..<8 where availability.historyReads.withLock({ $0 }) == initialReads {
       transcript.swipeDown()
     }
-    XCTAssertEqual(availability.historyReads.withLock { $0 }, 1)
+    XCTAssertEqual(availability.historyReads.withLock { $0 }, initialReads + 1)
     // The fixture counts requests before SwiftUI inserts the page and restores its anchor.
     guard first.wait(for: \.isHittable, toEqual: true, timeout: 5) else {
       capture("History anchor missing", in: app)
@@ -1045,6 +1054,10 @@ final class ConnectedChatTests: XCTestCase {
     let marker = app.staticTexts["Read up to here"]
     XCTAssertTrue(marker.wait(for: \.isHittable, toEqual: true, timeout: 10))
     XCTAssertEqual(marker.frame.midX, app.scrollViews["chat-transcript"].frame.midX, accuracy: 1)
+    let prior = app.staticTexts["Past message 30"]
+    XCTAssertTrue(prior.wait(for: \.isHittable, toEqual: true, timeout: 10))
+    XCTAssertLessThan(prior.frame.maxY, marker.frame.minY)
+    XCTAssertTrue(marker.isHittable)
     capture("Unread boundary", in: app)
     open.tap()
     home.tap()
