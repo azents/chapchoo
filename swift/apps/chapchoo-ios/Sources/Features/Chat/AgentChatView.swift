@@ -119,7 +119,9 @@ struct AgentChatView: View {
     guard let id = model.scrollingTo, !jumpRequested,
       !scroll.following || id == model.unreadMarker
     else { return }
-    if id == model.visibleMessages.last?.id, id == model.unreadMarker {
+    if id == model.visibleMessages.last?.id, id == model.unreadMarker,
+      model.pending.isEmpty, model.questions.isEmpty
+    {
       // Keep the latest row onscreen until SwiftUI measures it.
       guard let frame = receiptFrames.items[id], let receiptBounds else {
         if !scroll.following { scroll.follow() }
