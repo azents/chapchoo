@@ -98,7 +98,10 @@ impl ConversationService {
         read: &ConversationRegionRead<'_>,
         now: i64,
     ) -> Result<Vec<ConversationRecordMetadata>, ServiceError> {
-        Ok(self.store.conversation_region(actor, read, now).await?)
+        Ok(self
+            .store
+            .conversation_region_with_recovery(actor, read, now, Some(normalize::recover_history))
+            .await?)
     }
     pub async fn fields<'a>(
         &self,

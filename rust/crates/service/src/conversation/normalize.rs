@@ -46,6 +46,15 @@ struct Envelope {
     params: Box<serde_json::value::RawValue>,
 }
 
+pub(super) fn recover_history(native: &NativeConversationId, raw: &[u8]) -> Option<Record> {
+    let envelope: Envelope = serde_json::from_slice(raw).ok()?;
+    if envelope.method != "item/completed" || envelope.id.is_some() {
+        return None;
+    }
+    let item = app_server::message(&envelope.method, envelope.params.get(), native).ok()??;
+    matches!(item.kind, Kind::Tool | Kind::Thought | Kind::Notice).then_some(item)
+}
+
 /// Preserve original bytes and decode supported native semantics only at ingress.
 pub fn normalize_captured_event(
     snapshot: &SnapshotId,
@@ -130,7 +139,16 @@ pub fn normalize_captured_event(
             records.extend(app_server::message(method, envelope.params.get(), native)?);
         }
         method @ ("turn/started" | "turn/completed") if envelope.id.is_none() => {
-            records.push(app_server::turn(method, envelope.params.get(), native)?);
+            let (state, status) = app_server::turn(method, envelope.params.get(), native)?;
+            records.push(state);
+            records.push(record(
+                Kind::Notice,
+                position.occurrence().as_str(),
+                vec![
+                    replace(Field::Title, &"turn")?,
+                    replace(Field::Description, &status)?,
+                ],
+            ));
         }
         "thread/status/changed" if envelope.id.is_none() => {
             let status: serde_json::Value = serde_json::from_str(envelope.params.get())
@@ -138,6 +156,14 @@ pub fn normalize_captured_event(
             if status["threadId"] != native.as_str() {
                 return Err(NativeNormalizationError::WrongSession);
             }
+            records.push(record(
+                Kind::Notice,
+                position.occurrence().as_str(),
+                vec![
+                    replace(Field::Title, &"thread/status/changed")?,
+                    replace(Field::Description, &"idle")?,
+                ],
+            ));
             if status["status"]["type"] != "idle" {
                 return Err(NativeNormalizationError::InvalidEvent);
             }

@@ -129,4 +129,28 @@ export const conversationReviewRecords: ConversationRecord[] = [
       json: '{"result":{"content":[{"type":"text","text":"Message accepted."}],"structuredContent":{"message_id":"fixture-message"}},"error":null}',
     },
   },
+  {
+    ...record("thought", "app-server:example:summary", "", 11n),
+    status: "completed",
+  },
+  {
+    ...record("notice", "app-server:example:sync", "", 12n),
+    title: "workspaceSync",
+    status: "in_progress",
+  },
+  {
+    ...record("tool", "app-server:example:command", "", 13n),
+    toolKind: "execute",
+    title: "Command",
+    status: "completed",
+    toolInput: { json: JSON.stringify({ command: "echo ready" }) },
+    toolOutput: {
+      json: JSON.stringify({
+        aggregatedOutput: "ready",
+        exitCode: 0,
+        durationMs: 30,
+        startedAtMs: 1700000000000,
+      }),
+    },
+  },
 ];

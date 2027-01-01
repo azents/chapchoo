@@ -396,6 +396,47 @@ pub(super) async fn exercise(
         )
         .await?;
     }
+    ingest(store, f, conversation, snapshot, 57, &[]).await?;
+    let page = ConversationRegionRead {
+        agent_id: &f.agent.id,
+        conversation_id: conversation,
+        snapshot,
+        before: None,
+        limit: 1,
+    };
+    for _ in 0..2 {
+        let rows = store
+            .conversation_region_with_recovery(
+                &f.owner.digest(),
+                &page,
+                f.now,
+                Some(|_, raw| {
+                    (raw == b"raw-57").then(|| {
+                        update(
+                            Kind::Thought,
+                            "recovered",
+                            Change::Replace(b"summary".to_vec()),
+                        )
+                    })
+                }),
+            )
+            .await?;
+        assert_eq!(rows[0].anchor.ordinal, 57);
+        assert_eq!(rows[0].native_id, "recovered");
+        assert_eq!(
+            body(
+                store,
+                f,
+                conversation,
+                snapshot,
+                Kind::Thought,
+                "recovered",
+                57
+            )
+            .await?,
+            b"summary"
+        );
+    }
     let plan = store
         .conversation_latest_plan(&f.owner.digest(), &read_plan, f.now)
         .await?;

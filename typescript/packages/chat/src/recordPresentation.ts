@@ -94,6 +94,26 @@ export function recordInput(
     return {};
   }
 }
+const commandResult = z.strictObject({
+  aggregatedOutput: z.string().nullable(),
+  exitCode: z.number().int().nullable(),
+  startedAtMs: z.number().nullable(),
+  durationMs: z.number().nullable(),
+});
+export function commandOutput(record: ConversationRecord) {
+  if (
+    record.toolKind !== "execute" ||
+    !record.toolOutput ||
+    !record.nativeId.startsWith("app-server:")
+  )
+    return;
+  try {
+    return commandResult.parse(JSON.parse(record.toolOutput.json));
+  } catch {
+    return;
+  }
+}
+
 const publicationInput = z.looseObject({
   server: z.literal("chapchoo"),
   tool: z.literal("send"),

@@ -669,3 +669,76 @@ fn github_completed_call_without_a_receipt_remains_a_verification_failure() -> R
     ));
     Ok(())
 }
+
+#[test]
+fn history_tracks_items_and_keeps_only_public_summaries() -> Result<(), TestError> {
+    let native = NativeConversationId::parse("native".into())?;
+    for (item, kind) in [
+        (
+            json!({"type":"reasoning","summary":[],"content":["private"]}),
+            Kind::Thought,
+        ),
+        (
+            json!({"type":"reasoning","summary":["Summary"],"content":["private"]}),
+            Kind::Thought,
+        ),
+        (
+            json!({"type":"commandExecution","command":"ls","aggregatedOutput":"files","exitCode":0,"durationMs":15}),
+            Kind::Tool,
+        ),
+        (json!({"type":"webSearch","query":"news"}), Kind::Tool),
+        (json!({"type":"imageView","path":"image.png"}), Kind::Tool),
+        (json!({"type":"contextCompaction"}), Kind::Notice),
+        (
+            json!({"type":"futureItem","content":"private"}),
+            Kind::Notice,
+        ),
+    ] {
+        let mut item = item;
+        item["id"] = json!("item");
+        for method in ["item/started", "item/completed"] {
+            let raw = serde_json::to_vec(
+                &json!({"method":method,"params":{"threadId":"native","turnId":"t","item":item}}),
+            )?;
+            let result = normalized(&raw)?;
+            let record = &result.records[0];
+            assert_eq!(record.kind, kind);
+            assert_eq!(record.native_id, "app-server:t:item");
+            let field = |name| {
+                record
+                    .fields
+                    .iter()
+                    .find(|f| f.field == name)
+                    .map(|f| bytes(&f.change))
+            };
+            assert_eq!(
+                serde_json::from_slice::<String>(field(Field::Status).ok_or("status")?)?,
+                if method == "item/started" {
+                    "in_progress"
+                } else {
+                    "completed"
+                }
+            );
+            for f in &record.fields {
+                assert!(!std::str::from_utf8(bytes(&f.change))?.contains("private"));
+            }
+            if kind == Kind::Thought {
+                assert_eq!(
+                    field(Field::Content).is_some(),
+                    item["summary"] == json!(["Summary"])
+                );
+            }
+            if item["type"] == "commandExecution" && method == "item/completed" {
+                let output: serde_json::Value =
+                    serde_json::from_slice(field(Field::ToolOutput).ok_or("output")?)?;
+                assert_eq!(output["aggregatedOutput"], "files");
+                assert_eq!(output["exitCode"], 0);
+            }
+            assert_eq!(
+                recover_history(&native, &raw).is_some(),
+                method == "item/completed"
+            );
+        }
+    }
+    Ok(())
+}

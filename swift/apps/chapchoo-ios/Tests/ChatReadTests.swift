@@ -705,3 +705,25 @@ func showingTheMessageCannotFinishAPendingReply() throws {
   #expect(IOSPush.Intent(scope: scope, notification: target, reply: nil).finishesOnVisibility)
   #expect(!IOSPush.Intent(scope: scope, notification: target, reply: reply).finishesOnVisibility)
 }
+
+@Test @MainActor
+func historyShowsMissingSummaryAndUnknownItemType() {
+  var metadata = Chapchoo_Conversations_RecordMetadata()
+  metadata.nativeID = "app-server:turn:id"
+  metadata.kind = .thought
+  let thought = WorkRecordPresentation(
+    AgentWorkRecord(metadata: metadata),
+    fields: [
+      AgentWorkField(kind: .status, body: "completed")
+    ])
+  #expect(thought.preview == String(localized: "No summary"))
+  metadata.kind = .notice
+  let notice = WorkRecordPresentation(
+    AgentWorkRecord(metadata: metadata),
+    fields: [
+      AgentWorkField(kind: .title, body: "workspaceSync"),
+      AgentWorkField(kind: .status, body: "in_progress"),
+    ])
+  #expect(notice.preview == "workspaceSync")
+  #expect(notice.running)
+}

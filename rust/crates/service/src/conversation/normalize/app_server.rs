@@ -1,6 +1,7 @@
 //! App Server message items adapt into the document's existing record fields.
 //! The enclosing normalizer keeps the original wire bytes as a separate pair.
 use super::*;
+mod history;
 use chapchoo_domain::local_mcp;
 
 #[derive(Deserialize)]
@@ -20,7 +21,8 @@ struct Item<'a> {
     #[serde(rename = "type")]
     kind: &'a str,
     text: Option<String>,
-    content: Option<Vec<Part>>,
+    #[serde(borrow)]
+    content: Option<&'a serde_json::value::RawValue>,
     server: Option<&'a str>,
     tool: Option<&'a str>,
     status: Option<&'a str>,
@@ -483,7 +485,7 @@ pub(super) fn turn(
     method: &str,
     raw: &str,
     native: &NativeConversationId,
-) -> Result<Record, NativeNormalizationError> {
+) -> Result<(Record, String), NativeNormalizationError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Frame {
@@ -515,10 +517,13 @@ pub(super) fn turn(
         }
         _ => return Err(NativeNormalizationError::InvalidEvent),
     };
-    Ok(record(
-        Kind::State,
-        native.as_str(),
-        vec![replace(Field::Foreground, &state)?],
+    Ok((
+        record(
+            Kind::State,
+            native.as_str(),
+            vec![replace(Field::Foreground, &state)?],
+        ),
+        frame.turn.status,
     ))
 }
 
@@ -548,7 +553,8 @@ pub(super) fn message(
     }
 
     let item = params.item.ok_or(NativeNormalizationError::InvalidEvent)?;
-    if method == "item/started" && item.kind != "fileChange" {
+    let started = method == "item/started";
+    if started && matches!(item.kind, "userMessage" | "agentMessage") {
         return Ok(None);
     }
     let (kind, fields) = match item.kind {
@@ -560,7 +566,12 @@ pub(super) fn message(
             )
         }
         "userMessage" => {
-            let parts = item.content.ok_or(NativeNormalizationError::InvalidEvent)?;
+            let parts: Vec<Part> = serde_json::from_str(
+                item.content
+                    .ok_or(NativeNormalizationError::InvalidEvent)?
+                    .get(),
+            )
+            .map_err(|_| NativeNormalizationError::InvalidEvent)?;
             let mut bytes = Vec::new();
             for part in parts {
                 // The message lane currently accepts only the text input sent
@@ -579,9 +590,16 @@ pub(super) fn message(
                 }],
             )
         }
+        "mcpToolCall" if started => (
+            Kind::Tool,
+            vec![
+                replace(Field::Title, &item.tool.unwrap_or("MCP"))?,
+                replace(Field::Status, &"in_progress")?,
+            ],
+        ),
         "mcpToolCall" => (Kind::Tool, mcp_fields(&item)?),
         "fileChange" => (Kind::Tool, file_change_fields(&item)?),
-        _ => return Ok(None),
+        _ => history::fields(raw, &item, started)?,
     };
     Ok(Some(record(kind, &key(params.turn_id, item.id)?, fields)))
 }

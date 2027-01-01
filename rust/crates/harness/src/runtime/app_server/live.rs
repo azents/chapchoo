@@ -408,6 +408,12 @@ impl Ingress {
                                 }
                                 Ok(())
                             })?;
+                            // Keep the first anchor while a tool runs. Text already streams by delta.
+                            if !matches!(item["type"].as_str(), Some("userMessage" | "agentMessage" | "fileChange"))
+                                && item["id"].as_str().is_some_and(super::valid_key)
+                            {
+                                self.capture.append(raw, None)?;
+                            }
                             if item["type"] == "fileChange"
                                 && let Some(id) =
                                     item["id"].as_str().filter(|id| super::valid_key(id))

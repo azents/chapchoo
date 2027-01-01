@@ -389,6 +389,9 @@ Chat message. Each chronological record has an
 independent single-line summary with a left chevron, ACP-kind icon, title, plain
 opening preview and separate status. Opening a record adds its full content
 below without changing the summary geometry. There is no event aggregation.
+A completed reasoning item without a summary still has a row. A generic
+row identifies unfamiliar item types. Running tools use the warm accent.
+Expanded commands show available start time, duration, output and exit code.
 Tool icons use the native ACP kind, with a safe generic icon for missing or unknown
 kinds. Recognized structured arguments and native locations provide meaningful
 subjects; unspecified or malformed input remains available as exact raw JSON.

@@ -487,7 +487,14 @@ private struct WorkRecordSummary: View {
               .frame(width: 5, height: 5).accessibilityHidden(true)
             Text(status).font(.caption2)
           }
-          .foregroundStyle(summary.failed ? ChapchooTheme.danger : ChapchooTheme.quiet)
+          .foregroundStyle(
+            summary.failed
+              ? ChapchooTheme.danger
+              : (summary.running ? ChapchooTheme.accentText : ChapchooTheme.quiet)
+          )
+          .padding(.horizontal, summary.running ? 8 : 0)
+          .padding(.vertical, summary.running ? 4 : 0)
+          .background(summary.running ? ChapchooTheme.accentSoft : Color.clear, in: Capsule())
           .layoutPriority(1)
         }
       }
@@ -519,8 +526,7 @@ private struct WorkRecordDetails: View {
           MarkdownContent(source: text)
           DisclosureGroup("Publication details") { fieldList(fields) }
         } else if let command = summary.command {
-          Text(command).font(.caption.monospaced()).textSelection(.enabled)
-          fieldList(fields.filter { $0.kind == .toolOutput })
+          commandDetails(command, fields: fields)
           DisclosureGroup("Tool details") { fieldList(fields.filter { $0.kind != .toolOutput }) }
         } else if let comment = WorkRecordPresentation.githubToolResult(fields) {
           GitHubCommentDetails(comment: comment)
@@ -535,6 +541,58 @@ private struct WorkRecordDetails: View {
     }
     .font(.footnote)
     .task(id: entry.metadata) { await history.read(entry) }
+  }
+
+  private struct CommandResult: Decodable {
+    let aggregatedOutput: String?
+    let exitCode: Int?
+    let startedAtMs: Int64?
+    let durationMs: Int64?
+  }
+
+  @ViewBuilder
+  private func commandDetails(_ command: String, fields: [AgentWorkField]) -> some View {
+    let outputs = fields.filter { $0.kind == .toolOutput }
+    let result = outputs.first.flatMap {
+      try? JSONDecoder().decode(CommandResult.self, from: Data($0.body.utf8))
+    }
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("Tool Input")
+        Spacer()
+        if let start = result?.startedAtMs {
+          Text(
+            Date(timeIntervalSince1970: Double(start) / 1000),
+            format: .dateTime.hour().minute().second())
+        }
+        if let duration = result?.durationMs {
+          Text(
+            Duration.milliseconds(duration),
+            format: .units(allowed: [.seconds], fractionalPart: .show(length: 3)))
+        }
+      }.font(.caption).foregroundStyle(ChapchooTheme.quiet)
+      Text("$ " + command).font(.caption.monospaced()).textSelection(.enabled)
+      if entry.metadata.nativeID.hasPrefix("app-server:"), let result,
+        result.aggregatedOutput != nil || result.exitCode != nil
+      {
+        Divider()
+        HStack {
+          Text("Tool Output")
+          Spacer()
+          if let code = result.exitCode {
+            Text("Exit code")
+            Text(String(code))
+          }
+        }.font(.caption).foregroundStyle(ChapchooTheme.quiet)
+        if let output = result.aggregatedOutput {
+          Text(output).font(.caption.monospaced()).textSelection(.enabled)
+        }
+      } else {
+        fieldList(outputs)
+      }
+    }
+    .padding(12)
+    .background(ChapchooTheme.navigation, in: RoundedRectangle(cornerRadius: 12))
   }
 
   private func githubComment(_ fields: [AgentWorkField]) -> LiveChatQuestion.Permission
