@@ -38,10 +38,11 @@ pub use runtime::{
     NativeModelAuthority, NativeModelChoice, NativeModelDispatch, NativeModelFuture,
     NativeModelObservation, NativeModelOptions, NativeModelReservation, NativeModelStart,
     NativeModelStartOutcome, NativeNormalEnding, NativeObservation, NativeOwner,
-    NativePromptAcceptance, NativeReportedOperation, NativeSetupFailure, NativeSetupIntent,
-    NativeSetupObservation, NativeSetupOperation, NativeSetupRecovery, NativeSetupRequest,
-    NativeShutdown, NativeStopObservation, NativeTaskOperation, NativeTextTarget, NativeWorkTarget,
-    NativeWorkerGroup, NativeWorkerPreparation, NativeWorkerSession, Retirement, ScopeEvidence,
+    NativePrivateNotice, NativePromptAcceptance, NativeReportedOperation, NativeSetupFailure,
+    NativeSetupIntent, NativeSetupObservation, NativeSetupOperation, NativeSetupRecovery,
+    NativeSetupRequest, NativeShutdown, NativeStopObservation, NativeTaskOperation,
+    NativeTextTarget, NativeWorkTarget, NativeWorkerGroup, NativeWorkerPreparation,
+    NativeWorkerSession, Retirement, ScopeEvidence,
 };
 pub use runtime::{JudgeDecision, TaskJudge};
 pub use runtime::{

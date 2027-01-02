@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
-    ConversationMessageScope, ConversationService, DomainReason, conversation::tasks::TaskTool,
+    ConversationMessageScope, ConversationService, DomainReason, WorkSessionRoute,
+    conversation::tasks::TaskTool,
 };
-use chapchoo_domain::SendAction;
+use chapchoo_domain::{DELEGATED_WORK_TOOLS, SendAction};
 use serde_json::json;
 
 mod task_catalog;
+mod work_sessions;
 
 pub struct ConversationToolBackend {
     conversation: Arc<ConversationService>,
@@ -16,6 +18,10 @@ impl ConversationToolBackend {
         Self { conversation }
     }
     pub fn catalog_definition() -> Result<Vec<u8>, ServiceError> {
+        Self::catalog_definition_with_delegation(false)
+    }
+
+    fn catalog_definition_with_delegation(delegate: bool) -> Result<Vec<u8>, ServiceError> {
         let send = json!({
             "name":"send",
             "description":concat!(
@@ -47,6 +53,9 @@ impl ConversationToolBackend {
         });
         let mut tools = vec![send];
         tools.extend(task_catalog::definitions());
+        if delegate {
+            tools.extend(work_sessions::definitions());
+        }
         serde_json::to_vec(&json!({"tools": tools})).map_err(ServiceError::infrastructure)
     }
 }
@@ -92,6 +101,20 @@ impl ServerToolBackend for ConversationToolBackend {
     fn catalog(&self) -> Result<Vec<u8>, ServiceError> {
         Self::catalog_definition()
     }
+    fn catalog_for<'a>(&'a self, scope: &'a ServerToolScope) -> ServerToolFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            let source = scope.source();
+            let supported = self
+                .conversation
+                .work_sessions_available(WorkSessionRoute {
+                    source: &source,
+                    agent_id: &scope.agent_id,
+                    main_conversation_id: &scope.conversation_id,
+                })
+                .await?;
+            Self::catalog_definition_with_delegation(supported)
+        })
+    }
     fn supports_voice_hangup(&self) -> bool {
         true
     }
@@ -101,6 +124,9 @@ impl ServerToolBackend for ConversationToolBackend {
         }
         match name {
             "send" => action(name, arguments).map(|_| ()),
+            tool if DELEGATED_WORK_TOOLS.contains(&tool) => {
+                work_sessions::Tool::decode(tool, arguments).map(|_| ())
+            }
             _ => TaskTool::decode(name, arguments).map(|_| ()),
         }
     }
@@ -169,6 +195,11 @@ impl ServerToolBackend for ConversationToolBackend {
                 agent_id: &request.scope.agent_id,
                 conversation_id: &request.scope.conversation_id,
             };
+            if DELEGATED_WORK_TOOLS.contains(&request.name.as_str()) {
+                let tool = work_sessions::Tool::decode(&request.name, &request.arguments)
+                    .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;
+                return tool.execute(&self.conversation, &request.scope).await;
+            }
             if request.name != "send" {
                 let tool = TaskTool::decode(&request.name, &request.arguments)
                     .map_err(|_| ServiceError::domain(DomainReason::InvalidInput))?;

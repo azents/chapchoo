@@ -1,0 +1,264 @@
+//! Owner and Agent instructions share delivery, while retaining authenticated authorship.
+
+use super::*;
+
+pub struct WorkInstructionDraft<'a> {
+    pub task: TaskOwnerScope<'a>,
+    pub session: &'a str,
+    pub request_id: &'a str,
+    pub text: &'a ConversationText,
+}
+
+pub struct WorkInstruction {
+    pub id: String,
+    pub text: ConversationText,
+    pub author_is_owner: bool,
+}
+
+impl fmt::Debug for WorkInstructionDraft<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("WorkInstructionDraft([REDACTED])")
+    }
+}
+
+impl fmt::Debug for WorkInstruction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("WorkInstruction([REDACTED])")
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct InstructionRow {
+    #[diesel(sql_type = IdentitySql)]
+    id: EntityId,
+    #[diesel(sql_type = Text)]
+    text: String,
+    #[diesel(sql_type = Text)]
+    author: String,
+}
+
+enum Author<'a> {
+    Owner { actor: OwnerAdmission<'a>, now: i64 },
+    Agent(WorkSessionRoute<'a>),
+}
+
+impl Store {
+    pub async fn accept_owner_work_instruction<'a>(
+        &self,
+        actor: impl Into<OwnerAdmission<'a>>,
+        draft: &WorkInstructionDraft<'_>,
+        now: i64,
+    ) -> Result<String, StoreError> {
+        self.accept_work_instruction(
+            Author::Owner {
+                actor: actor.into(),
+                now,
+            },
+            draft,
+        )
+        .await
+    }
+
+    pub async fn accept_agent_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        draft: &WorkInstructionDraft<'_>,
+    ) -> Result<String, StoreError> {
+        self.accept_work_instruction(Author::Agent(route), draft)
+            .await
+    }
+
+    async fn accept_work_instruction(
+        &self,
+        writer: Author<'_>,
+        draft: &WorkInstructionDraft<'_>,
+    ) -> Result<String, StoreError> {
+        if !(1..=128).contains(&draft.request_id.len())
+            || !draft.request_id.bytes().all(|byte| byte.is_ascii_graphic())
+            || draft.text.as_str().len() > 16 * 1024
+        {
+            return Err(StoreError::InvalidInput);
+        }
+        let agent = EntityId::from_dto(EntityKind::Agent, draft.task.agent_id)?;
+        let task = EntityId::from_dto(EntityKind::AgentTask, draft.task.task_id)?;
+        let session = EntityId::from_dto(EntityKind::WorkSession, draft.session)?;
+        operation!(self, notify Agent(draft.task.agent_id), |connection, dialect| {
+            let author = match writer {
+                Author::Owner { actor, now } => {
+                    let authority = AgentTaskAuthority::Owner { actor, now };
+                    admit_agent_task!(self, connection, dialect, authority, agent);
+                    "OWNER"
+                }
+                Author::Agent(route) => {
+                    if route.agent_id != draft.task.agent_id {
+                        return Err(StoreError::NotFound);
+                    }
+                    let _ = checked_route!(self, connection, dialect, route, agent);
+                    "AGENT"
+                }
+            };
+            diesel::sql_query(dialect.query(
+                "SELECT s.id FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                 WHERE s.id=? AND a.agent_id=? AND a.task_id=?",
+            ))
+            .bind::<IdentitySql, _>(session)
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(task)
+            .get_result::<LockedTeam>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+
+            let existing = diesel::sql_query(dialect.query(
+                "SELECT id,text,author FROM work_session_instructions
+                 WHERE session_id=? AND author=? AND request_id=?",
+            ))
+            .bind::<IdentitySql, _>(session)
+            .bind::<Text, _>(author)
+            .bind::<Text, _>(draft.request_id)
+            .get_result::<InstructionRow>(connection)
+            .await
+            .optional()?;
+            if let Some(existing) = existing {
+                if existing.text != draft.text.as_str() {
+                    return Err(StoreError::Conflict);
+                }
+                return Ok(existing.id.to_dto(EntityKind::WorkSessionInstruction));
+            }
+
+            let now = crate::directory::database_now!(connection, dialect);
+            let instruction = EntityId::generate(now)?;
+            diesel::sql_query(dialect.query(
+                "INSERT INTO work_session_instructions
+                 (id,session_id,author,request_id,text,state,accepted_at) VALUES (?,?,?,?,?,'PENDING',?)",
+            ))
+            .bind::<IdentitySql, _>(instruction)
+            .bind::<IdentitySql, _>(session)
+            .bind::<Text, _>(author)
+            .bind::<Text, _>(draft.request_id)
+            .bind::<Text, _>(draft.text.as_str())
+            .bind::<BigInt, _>(now)
+            .execute(connection)
+            .await?;
+            diesel::sql_query(dialect.query("UPDATE work_sessions SET starts_stopped_at=NULL WHERE id=?"))
+                .bind::<IdentitySql, _>(session)
+                .execute(connection)
+                .await?;
+            if author == "OWNER" {
+                let inbox = EntityId::generate(now)?;
+                diesel::sql_query(dialect.query(
+                    "INSERT INTO work_session_inbox
+                     (id,session_id,instruction_id,source_event_id,kind,body,state,accepted_at)
+                     VALUES (?,?,?,?,'OWNER_INSTRUCTION',?,'PENDING',?)",
+                ))
+                .bind::<IdentitySql, _>(inbox)
+                .bind::<IdentitySql, _>(session)
+                .bind::<IdentitySql, _>(instruction)
+                .bind::<Text, _>(draft.request_id)
+                .bind::<Text, _>(draft.text.as_str())
+                .bind::<BigInt, _>(now)
+                .execute(connection)
+                .await?;
+            }
+            Ok(instruction.to_dto(EntityKind::WorkSessionInstruction))
+        })
+    }
+
+    /// Select an instruction without admitting native insertion. A lost read can be repeated.
+    pub async fn claim_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+    ) -> Result<Option<WorkInstruction>, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        operation!(self, |connection, dialect| {
+            let worker = checked_generation!(self, connection, dialect, route, agent, generation);
+            if worker.state != "RUNNING" || worker.stop_requested_at.is_some() {
+                return Ok(None);
+            }
+            let Some(input) = diesel::sql_query(dialect.query(
+                "SELECT id,text,author FROM work_session_instructions WHERE session_id=? AND state='PENDING'
+                 ORDER BY CASE WHEN author='OWNER' THEN 0 ELSE 1 END,accepted_at,id LIMIT 1",
+            ))
+            .bind::<IdentitySql, _>(worker.session_id)
+            .get_result::<InstructionRow>(connection)
+            .await
+            .optional()? else {
+                return Ok(None);
+            };
+            Ok(Some(WorkInstruction {
+                id: input.id.to_dto(EntityKind::WorkSessionInstruction),
+                text: ConversationText::parse(input.text).map_err(|_| StoreError::Integrity)?,
+                author_is_owner: input.author == "OWNER",
+            }))
+        })
+    }
+
+    /// Record possible insertion for an exact instruction before sending it to the worker.
+    pub async fn begin_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        instruction: &str,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        let instruction = EntityId::from_dto(EntityKind::WorkSessionInstruction, instruction)?;
+        operation!(self, |connection, dialect| {
+            let worker = checked_generation!(self, connection, dialect, route, agent, generation);
+            if worker.state != "RUNNING" || worker.stop_requested_at.is_some() {
+                return Ok(false);
+            }
+            let granted = diesel::sql_query(dialect.query(
+                "UPDATE work_session_instructions SET state='POSSIBLE', generation_id=?
+                 WHERE id=? AND session_id=?
+                   AND (state='PENDING' OR (state='POSSIBLE' AND generation_id=?))",
+            ))
+            .bind::<IdentitySql, _>(generation)
+            .bind::<IdentitySql, _>(instruction)
+            .bind::<IdentitySql, _>(worker.session_id)
+            .bind::<IdentitySql, _>(generation)
+            .execute(connection)
+            .await?;
+            Ok(granted == 1)
+        })
+    }
+    pub async fn settle_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        instruction: &str,
+        outcome: WorkInboxOutcome,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        let instruction = EntityId::from_dto(EntityKind::WorkSessionInstruction, instruction)?;
+        operation!(self, notify Agent(route.agent_id), |connection, dialect| {
+            let worker = checked_generation!(self, connection, dialect, route, agent, generation);
+            let state = match outcome {
+                WorkInboxOutcome::Inserted => "DELIVERED",
+                WorkInboxOutcome::HeldBeforeInsertion if worker.stop_requested_at.is_some() => "STOPPED",
+                WorkInboxOutcome::HeldBeforeInsertion => "PENDING",
+                WorkInboxOutcome::Uncertain => "UNCERTAIN",
+            };
+            let settled = diesel::sql_query(dialect.query(
+                "UPDATE work_session_instructions SET state=?
+                 WHERE id=? AND generation_id=? AND session_id=?
+                 AND (state=? OR state='POSSIBLE' OR (state='UNCERTAIN' AND ?='DELIVERED'))",
+            ))
+            .bind::<Text, _>(state)
+            .bind::<IdentitySql, _>(instruction)
+            .bind::<IdentitySql, _>(generation)
+            .bind::<IdentitySql, _>(worker.session_id)
+            .bind::<Text, _>(state)
+            .bind::<Text, _>(state)
+            .execute(connection)
+            .await?;
+            if settled != 1 {
+                return Err(StoreError::InvalidTransition);
+            }
+            Ok(())
+        })
+    }
+}

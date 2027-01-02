@@ -863,6 +863,7 @@ async fn start_and_resume_replace_optional_supply_but_keep_required_send() -> Te
                     ["send", "hang_up"]
                         .into_iter()
                         .chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS)
+                        .chain(chapchoo_domain::DELEGATED_WORK_TOOLS)
                         .map(|tool| (tool.to_owned(), json!({"approval_mode": "approve"})))
                         .collect()
                 )

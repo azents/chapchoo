@@ -11,6 +11,18 @@ const REVIEW_TIMEOUT: i64 = 2 * 60 * 1000;
 const REVISIT_MINIMUM: i64 = 5 * 60 * 1000;
 const MAX_ITEMS: u8 = 8;
 const MAX_PROJECTION_BYTES: usize = 43 * 1024;
+const REVIEWABLE_SESSIONS: &str = "EXISTS (
+  SELECT 1 FROM work_session_assignments a JOIN work_sessions s ON s.assignment_id=a.id
+  WHERE a.task_id=t.id AND s.starts_stopped_at IS NULL
+    AND (NOT EXISTS (SELECT 1 FROM work_session_executions e WHERE e.session_id=s.id) OR EXISTS (
+      SELECT 1 FROM work_session_executions e WHERE e.session_id=s.id
+        AND (e.state IN ('RESERVED','STARTING','RUNNING','UNCERTAIN') OR (
+          e.state='FINISHED' AND NOT EXISTS (
+            SELECT 1 FROM work_session_inbox i WHERE i.report_generation_id=e.id AND i.kind='RESULT'
+          )
+        ))
+    ))
+)";
 
 pub struct TaskReview {
     pub id: String,
@@ -27,6 +39,17 @@ pub struct TaskReviewCandidate {
     pub instruction: String,
     pub handover: Option<String>,
     pub recent_changes: Option<String>,
+    pub work_sessions: Vec<ReviewWorkSession>,
+}
+
+#[derive(Serialize)]
+pub struct ReviewWorkSession {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub handover: Option<String>,
+    pub awaiting_approval: bool,
+    pub missing_result: bool,
 }
 
 #[derive(Deserialize)]
@@ -45,7 +68,12 @@ macro_rules! redacted {
         }
     })+ };
 }
-redacted!(TaskReview, TaskReviewCandidate, TaskReviewDecision);
+redacted!(
+    TaskReview,
+    TaskReviewCandidate,
+    TaskReviewDecision,
+    ReviewWorkSession
+);
 
 #[derive(diesel::QueryableByName)]
 struct Row {
@@ -83,8 +111,25 @@ impl Row {
             instruction: self.instruction,
             handover: self.handover,
             recent_changes: self.change_summary,
+            work_sessions: Vec::new(),
         }
     }
+}
+
+#[derive(diesel::QueryableByName)]
+struct SessionRow {
+    #[diesel(sql_type=IdentitySql)]
+    id: EntityId,
+    #[diesel(sql_type=Text)]
+    title: String,
+    #[diesel(sql_type=Text)]
+    state: String,
+    #[diesel(sql_type=Nullable<Text>)]
+    handover: Option<String>,
+    #[diesel(sql_type=Bool)]
+    awaiting_approval: bool,
+    #[diesel(sql_type=Bool)]
+    missing_result: bool,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -165,18 +210,28 @@ impl Store {
             .execute(connection)
             .await?;
             let boundary = regular_boundary(clock.anchor_at, now);
-            let rows=diesel::sql_query(dialect.query(
+            let selection = format!(
                 "SELECT t.id,t.revision,t.instruction,t.handover,t.change_summary,t.due_at,t.observation_until,
                         (? IS NOT NULL AND (t.review_regular_at IS NULL OR t.review_regular_at<?)) AS regular
-                 FROM agent_tasks t WHERE t.agent_id=? AND t.review_enabled=TRUE AND t.state='ACTIVE'
+                 FROM agent_tasks t WHERE t.agent_id=? AND t.state='ACTIVE'
+                   AND (t.review_enabled=TRUE OR (? AND {REVIEWABLE_SESSIONS}))
                    AND (t.observation_until IS NULL OR t.observation_until>=?)
                    AND ((? IS NOT NULL AND (t.review_regular_at IS NULL OR t.review_regular_at<?)) OR t.review_early_at<=?)
                    AND NOT EXISTS (SELECT 1 FROM agent_task_reviews r WHERE r.agent_id=t.agent_id AND r.finished_at IS NULL)
                  ORDER BY t.id LIMIT ?"
-            )).bind::<Nullable<BigInt>,_>(boundary).bind::<Nullable<BigInt>,_>(boundary)
-              .bind::<IdentitySql,_>(agent).bind::<BigInt,_>(now)
-              .bind::<Nullable<BigInt>,_>(boundary).bind::<Nullable<BigInt>,_>(boundary)
-              .bind::<BigInt,_>(now).bind::<BigInt,_>(i64::from(MAX_ITEMS)).load::<Row>(connection).await?;
+            );
+            let rows = diesel::sql_query(dialect.query(&selection))
+                .bind::<Nullable<BigInt>, _>(boundary)
+                .bind::<Nullable<BigInt>, _>(boundary)
+                .bind::<IdentitySql, _>(agent)
+                .bind::<Bool, _>(route.work_sessions)
+                .bind::<BigInt, _>(now)
+                .bind::<Nullable<BigInt>, _>(boundary)
+                .bind::<Nullable<BigInt>, _>(boundary)
+                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(i64::from(MAX_ITEMS))
+                .load::<Row>(connection)
+                .await?;
             if rows.is_empty() {
                 return Ok(None);
             }
@@ -190,7 +245,33 @@ impl Store {
             let mut size = 0;
             let mut tasks = Vec::new();
             for row in rows {
-                let weight = row.size();
+                let work_sessions = if route.work_sessions {
+                    diesel::sql_query(dialect.query(
+                        "SELECT s.id,s.title,COALESCE(e.state,'QUEUED') AS state,substr(s.handover,1,512) AS handover,
+                          EXISTS(SELECT 1 FROM work_session_requests r WHERE r.generation_id=e.id AND NOT r.closed
+                            AND r.request_kind='PERMISSION' AND r.deadline_at>?) AS awaiting_approval,
+                          (e.id IS NOT NULL AND e.state='FINISHED' AND NOT EXISTS (
+                            SELECT 1 FROM work_session_inbox i WHERE i.report_generation_id=e.id AND i.kind='RESULT'
+                          )) AS missing_result
+                         FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                         LEFT JOIN work_session_executions e ON e.id=(SELECT w.id FROM work_session_executions w
+                           WHERE w.session_id=s.id ORDER BY w.lease_until DESC,w.id DESC LIMIT 1)
+                         WHERE a.task_id=? AND s.starts_stopped_at IS NULL ORDER BY s.created_at DESC,s.id DESC LIMIT 8",
+                    ))
+                    .bind::<BigInt, _>(now)
+                    .bind::<IdentitySql, _>(row.id)
+                    .load::<SessionRow>(connection)
+                    .await?
+                } else {
+                    Vec::new()
+                };
+                let weight = row.size()
+                    + work_sessions
+                        .iter()
+                        .map(|work| {
+                            work.title.len() + work.handover.as_ref().map_or(0, String::len) + 160
+                        })
+                        .sum::<usize>();
                 if size + weight > MAX_PROJECTION_BYTES && !tasks.is_empty() {
                     break;
                 }
@@ -203,7 +284,19 @@ impl Store {
                        review_early_at=CASE WHEN review_early_at<=? THEN NULL ELSE review_early_at END WHERE id=?"
                 )).bind::<Bool,_>(row.regular).bind::<Nullable<BigInt>,_>(boundary).bind::<BigInt,_>(now)
                   .bind::<IdentitySql,_>(row.id).execute(connection).await?;
-                tasks.push(row.scoped());
+                let mut task = row.scoped();
+                task.work_sessions = work_sessions
+                    .into_iter()
+                    .map(|work| ReviewWorkSession {
+                        id: work.id.to_dto(EntityKind::WorkSession),
+                        title: work.title,
+                        state: work.state,
+                        handover: work.handover,
+                        awaiting_approval: work.awaiting_approval,
+                        missing_result: work.missing_result,
+                    })
+                    .collect();
+                tasks.push(task);
             }
             Ok(Some(TaskReview {
                 id: review.to_dto(EntityKind::ConversationOperation),
@@ -259,11 +352,15 @@ impl Store {
               .get_result::<Lifecycle>(connection).await?.present;
             if !pending { return Ok(()); }
             if decisions.is_some() {
-                let members=diesel::sql_query(dialect.query(
+                let eligibility = format!(
                     "SELECT m.task_id,m.revision,t.revision AS current_revision,
-                       (t.state='ACTIVE' AND t.review_enabled=TRUE AND (t.observation_until IS NULL OR t.observation_until>=?)) AS eligible
+                       (t.state='ACTIVE' AND (t.review_enabled=TRUE OR (? AND {REVIEWABLE_SESSIONS}))
+                          AND (t.observation_until IS NULL OR t.observation_until>=?)) AS eligible
                      FROM agent_task_review_members m JOIN agent_tasks t ON t.id=m.task_id WHERE m.review_id=? ORDER BY m.task_id"
-                )).bind::<BigInt,_>(now).bind::<IdentitySql,_>(review)
+                );
+                let capable = connector!(connection, dialect, source).work_sessions;
+                let members=diesel::sql_query(dialect.query(&eligibility))
+                  .bind::<Bool,_>(capable).bind::<BigInt,_>(now).bind::<IdentitySql,_>(review)
                   .load::<ReviewMember>(connection).await?;
                 // Deletion removes membership. Only surviving members can
                 // produce a run, even if the completed review mentions others.

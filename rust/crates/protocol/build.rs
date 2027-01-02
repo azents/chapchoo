@@ -38,6 +38,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "chapchoo.authentication.ProviderFailure",
         "chapchoo.conversations.CaptureStatus",
         "chapchoo.conversations.WorkSessionTerminal",
+        "chapchoo.conversations.WorkSessionReportKind",
+        "chapchoo.conversations.WorkInboxOutcome",
         "chapchoo.conversations.SetupFailure",
         "chapchoo.conversations.CodexLaunchFailure",
         "chapchoo.conversations.Foreground",

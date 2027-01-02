@@ -162,6 +162,18 @@ pub(super) async fn begin_review(
                     instruction: task.instruction,
                     handover: task.handover,
                     recent_changes: task.recent_changes,
+                    work_sessions: task
+                        .work_sessions
+                        .into_iter()
+                        .map(|work| wire::TaskReviewWorkSession {
+                            id: work.id,
+                            title: work.title,
+                            state: work.state,
+                            handover: work.handover,
+                            awaiting_approval: work.awaiting_approval,
+                            missing_result: work.missing_result,
+                        })
+                        .collect(),
                 })
                 .collect(),
         }),

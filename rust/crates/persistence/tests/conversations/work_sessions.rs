@@ -1,7 +1,8 @@
 use super::*;
 use chapchoo_persistence::{
     AgentTaskCommand, AgentTaskContent, ConversationRequestKind, DEFAULT_WORK_SESSION_LIMIT,
-    TaskOwnerScope, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
+    TaskOwnerScope, WorkInboxOutcome, WorkInstructionDraft, WorkRecoveryDraft, WorkReport,
+    WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
     WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionTerminal,
 };
 
@@ -407,6 +408,109 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await,
         Err(StoreError::Conflict)
     ));
+    let report_source = EventOccurrenceId::parse("worker-report-fixture".into())?;
+    let report_body = ConversationText::parse("A private investigation update".into())?;
+    let worker_report = WorkReport {
+        event: &report_source,
+        kind: WorkReportKind::Progress,
+        body: &report_body,
+    };
+    let accepted = store
+        .accept_work_report(route(), generation, &worker_report)
+        .await?;
+    assert_eq!(
+        store
+            .accept_work_report(route(), generation, &worker_report)
+            .await?,
+        accepted
+    );
+    assert!(matches!(
+        store
+            .accept_work_report(
+                route(),
+                generation,
+                &WorkReport {
+                    kind: WorkReportKind::Failure,
+                    ..worker_report
+                }
+            )
+            .await,
+        Err(StoreError::Conflict)
+    ));
+
+    let agent_text = ConversationText::parse("Inspect the later test".into())?;
+    let owner_text = ConversationText::parse("Inspect the earlier test first".into())?;
+    let instruction = WorkInstructionDraft {
+        task: scope(),
+        session: &reservation.id,
+        request_id: "direct-fixture",
+        text: &agent_text,
+    };
+    let agent_input = store
+        .accept_agent_work_instruction(route(), &instruction)
+        .await?;
+    let owner_instruction = WorkInstructionDraft {
+        task: scope(),
+        text: &owner_text,
+        ..instruction
+    };
+    assert!(matches!(
+        store
+            .accept_owner_work_instruction(&stranger, &owner_instruction, fixture.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+    let owner_input = store
+        .accept_owner_work_instruction(&owner, &owner_instruction, fixture.now)
+        .await?;
+    assert_ne!(agent_input, owner_input);
+    assert_eq!(
+        store
+            .accept_owner_work_instruction(&owner, &owner_instruction, fixture.now)
+            .await?,
+        owner_input
+    );
+    let first = store
+        .claim_work_instruction(route(), generation)
+        .await?
+        .ok_or("Missing owner instruction")?;
+    assert!(first.author_is_owner);
+    assert_eq!(first.id, owner_input);
+    assert_eq!(first.text, owner_text);
+    let repeated_read = store
+        .claim_work_instruction(route(), generation)
+        .await?
+        .ok_or("The undelivered read must remain recoverable")?;
+    assert_eq!(repeated_read.id, first.id);
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &first.id)
+            .await?
+    );
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &first.id)
+            .await?
+    );
+    store
+        .settle_work_instruction(route(), generation, &first.id, WorkInboxOutcome::Inserted)
+        .await?;
+    let second = store
+        .claim_work_instruction(route(), generation)
+        .await?
+        .ok_or("Missing Agent instruction")?;
+    assert!(!second.author_is_owner);
+    assert_eq!(second.id, agent_input);
+    assert_eq!(second.text, agent_text);
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &second.id)
+            .await?
+    );
+    store
+        .settle_work_instruction(route(), generation, &second.id, WorkInboxOutcome::Inserted)
+        .await?;
+
     let main_after_start = store
         .current_conversation(&owner, agent, fixture.now)
         .await?
@@ -446,8 +550,97 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         store.begin_work_session(route(), generation).await?,
         WorkSessionLaunchAdmission::AlreadyAdmitted
     );
+    let failed = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "original-recovery-fixture",
+            WorkSessionAssignment {
+                title: "Inspect a fixture",
+                goal: "Inspect the fixture without changing it",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    let original = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Missing recoverable session")?;
+    assert_eq!(original.id, failed.id);
+    assert_eq!(
+        store
+            .begin_work_session(route(), &original.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .record_work_session_terminal(route(), &original.generation, WorkSessionTerminal::Failed)
+        .await?;
+    let request = WorkRecoveryDraft {
+        task: scope(),
+        failed_session: &original.id,
+        request_id: "recover-once",
+        safe_repeat_reason: "The original worker failed before opening its native thread.",
+    };
+    let replacement = store.queue_work_session_recovery(route(), &request).await?;
+    assert_ne!(replacement, original.id);
+    assert_eq!(
+        store.queue_work_session_recovery(route(), &request).await?,
+        replacement
+    );
+    let retry = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Missing replacement session")?;
+    assert_eq!(retry.id, replacement);
+    assert_eq!(
+        store.begin_work_session(route(), &retry.generation).await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .record_work_session_terminal(route(), &retry.generation, WorkSessionTerminal::Failed)
+        .await?;
+    assert!(matches!(
+        store
+            .queue_work_session_recovery(
+                route(),
+                &WorkRecoveryDraft {
+                    task: scope(),
+                    failed_session: &retry.id,
+                    request_id: "recover-twice",
+                    safe_repeat_reason: request.safe_repeat_reason,
+                }
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    store
+        .stop_all_work_sessions(&owner, agent, fixture.now)
+        .await?;
+    store
+        .accept_work_report(
+            route(),
+            generation,
+            &WorkReport {
+                event: &EventOccurrenceId::parse("late-result".into())?,
+                kind: WorkReportKind::Result,
+                body: &report_body,
+            },
+        )
+        .await?;
     Ok(())
 }
+
+#[derive(diesel::QueryableByName)]
+struct LateReport {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    state: String,
+}
+
+const LATE_REPORT: &str =
+    "SELECT state FROM work_session_inbox WHERE source_event_id='report:late-result'";
 
 #[test]
 fn sqlite_work_session_authority() -> Result<(), TestError> {
@@ -464,6 +657,8 @@ fn sqlite_work_session_authority() -> Result<(), TestError> {
     let fixture = runtime.block_on(fixture(&store))?;
     runtime.block_on(exercise_sessions(&store, &fixture))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+    let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
+    assert_eq!(late.state, "STOPPED");
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
 }
@@ -496,6 +691,8 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
         let fixture = runtime.block_on(fixture(&store))?;
         runtime.block_on(exercise_sessions(&store, &fixture))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
+        assert_eq!(late.state, "STOPPED");
         assert!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)

@@ -23,8 +23,10 @@ pub use conversations::{
     IndependentInputParent, InputAdmissionPolicy, OwnerInputEpoch,
 };
 pub use conversations::{
-    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope,
-    WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionSummary,
+    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkInboxNotice, WorkInboxOutcome,
+    WorkInstruction, WorkInstructionDraft, WorkRecoveryDraft, WorkReport, WorkReportKind,
+    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
+    WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionSummary,
     WorkSessionTerminal,
 };
 pub use conversations::{QueuedInputCursor, QueuedInputEntry};
@@ -165,6 +167,7 @@ pub use conversations::{
     RetainedCaption, VoiceCallAction, VoiceCallOutcome, VoiceCallScope, VoiceContextRequest,
     VoiceExecutionGrant, VoiceHistoryReceipt, VoiceStartup,
 };
+pub use conversations::{ReviewWorkSession, TaskReview, TaskReviewCandidate, TaskReviewDecision};
 pub use conversations::{
     TaskActivity, TaskExecutionAction, TaskExecutionCause, TaskExecutionState,
     TaskExecutionSummary, TaskOwnerScope, TaskReviewOutcome, TaskReviewSummary,
@@ -174,7 +177,6 @@ pub use conversations::{
     TaskDocumentWrite, TaskResultBatch, TaskResultDisposition, TaskResultEdit, TaskResultInput,
     TaskResultOutcome, TaskResultReceipt, TaskResultReport,
 };
-pub use conversations::{TaskReview, TaskReviewCandidate, TaskReviewDecision};
 pub use creation_results::AgentCreationResult;
 pub use delivery::{DeliveryComputer, DeliveryExecution, DeliverySnapshot};
 pub use directory::{

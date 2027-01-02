@@ -3,6 +3,18 @@
 use std::{fmt, path::Path};
 
 pub const ACTION_PERMISSION_WINDOW_MS: i64 = 180_000;
+pub const DELEGATE_WORK_TOOL: &str = "delegate_work";
+pub const INSPECT_WORK_TOOL: &str = "inspect_work_sessions";
+pub const INSTRUCT_WORK_TOOL: &str = "instruct_work_session";
+pub const RECOVER_WORK_TOOL: &str = "recover_work_session";
+pub const DELEGATED_WORK_TOOLS: [&str; 4] = [
+    DELEGATE_WORK_TOOL,
+    INSPECT_WORK_TOOL,
+    INSTRUCT_WORK_TOOL,
+    RECOVER_WORK_TOOL,
+];
+pub const WORK_INBOX_INSERTION_PREFIX: &str = "work-inbox-";
+pub const WORK_INSTRUCTION_INSERTION_PREFIX: &str = "work-input-";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Invalid conversation value")]

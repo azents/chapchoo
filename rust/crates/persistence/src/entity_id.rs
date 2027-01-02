@@ -34,6 +34,8 @@ pub(crate) enum EntityKind {
     AgentTaskRun,
     WorkSession,
     WorkSessionExecution,
+    WorkSessionInbox,
+    WorkSessionInstruction,
     AgentIntegration,
     GitHubGrant,
     GitHubApp,
@@ -71,6 +73,8 @@ impl EntityKind {
             Self::AgentTaskRun => "AR",
             Self::WorkSession => "WS",
             Self::WorkSessionExecution => "WX",
+            Self::WorkSessionInbox => "WI",
+            Self::WorkSessionInstruction => "WW",
             Self::AgentIntegration => "AI",
             Self::GitHubGrant => "GG",
             Self::GitHubApp => "GA",
@@ -193,7 +197,7 @@ mod tests {
         id: EntityId,
     }
 
-    const KINDS: [EntityKind; 27] = [
+    const KINDS: &[EntityKind] = &[
         EntityKind::User,
         EntityKind::Team,
         EntityKind::Agent,
@@ -202,6 +206,8 @@ mod tests {
         EntityKind::AgentTaskRun,
         EntityKind::WorkSession,
         EntityKind::WorkSessionExecution,
+        EntityKind::WorkSessionInbox,
+        EntityKind::WorkSessionInstruction,
         EntityKind::Computer,
         EntityKind::Provider,
         EntityKind::AuthSession,
@@ -226,12 +232,12 @@ mod tests {
     #[test]
     fn complete_dto_roundtrips_without_exposing_uuid_format() -> Result<(), StoreError> {
         let id = EntityId::generate(1_793_750_000_000)?;
-        for kind in KINDS {
+        for &kind in KINDS {
             let dto = id.to_dto(kind);
             assert_eq!(dto.len(), kind.prefix().len() + 22);
             assert!(!dto.contains('='));
             assert_eq!(EntityId::from_dto(kind, &dto)?, id);
-            for other in KINDS {
+            for &other in KINDS {
                 if other != kind {
                     assert!(EntityId::from_dto(other, &dto).is_err());
                 }

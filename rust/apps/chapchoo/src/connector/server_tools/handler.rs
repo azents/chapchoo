@@ -53,13 +53,15 @@ impl Handler {
     }
 }
 pub(super) fn validate_catalog(catalog: &ListToolsResult) -> Result<(), AppError> {
-    let expected = std::iter::once("send").chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS);
+    let mut names = catalog.tools.iter().map(|tool| tool.name.as_ref());
+    let base = std::iter::once("send").chain(chapchoo_domain::AGENT_TASK_MANAGEMENT_TOOLS);
+    let base_matches = base
+        .into_iter()
+        .all(|expected| names.next() == Some(expected));
+    let optional = names.collect::<Vec<_>>();
     if catalog.next_cursor.is_some()
-        || !catalog
-            .tools
-            .iter()
-            .map(|tool| tool.name.as_ref())
-            .eq(expected)
+        || !base_matches
+        || (!optional.is_empty() && optional != chapchoo_domain::DELEGATED_WORK_TOOLS)
     {
         return Err("The expected server tool catalog is unavailable".into());
     }

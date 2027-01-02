@@ -382,7 +382,7 @@ impl ServerTools {
                 let _permit = permit;
                 let result = async {
                     inner.backend.authorize(&scope).await?;
-                    let bytes = inner.backend.catalog()?;
+                    let bytes = inner.backend.catalog_for(&scope).await?;
                     #[derive(serde::Deserialize)]
                     struct Catalog {
                         tools: Vec<serde_json::Map<String, serde_json::Value>>,

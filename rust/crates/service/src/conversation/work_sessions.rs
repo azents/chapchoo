@@ -10,6 +10,144 @@ use chapchoo_persistence::{
 use serde::Deserialize;
 
 impl ConversationService {
+    pub async fn inspect_work_sessions(
+        &self,
+        route: WorkSessionRoute<'_>,
+        task: &str,
+    ) -> Result<Vec<chapchoo_persistence::WorkSessionOverview>, ServiceError> {
+        Ok(self.store.inspect_agent_work_sessions(route, task).await?)
+    }
+
+    pub async fn queue_work_session_recovery(
+        &self,
+        route: WorkSessionRoute<'_>,
+        draft: &chapchoo_persistence::WorkRecoveryDraft<'_>,
+    ) -> Result<String, ServiceError> {
+        Ok(self.store.queue_work_session_recovery(route, draft).await?)
+    }
+
+    pub async fn claim_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+    ) -> Result<Option<chapchoo_persistence::WorkInstruction>, ServiceError> {
+        Ok(self.store.claim_work_instruction(route, generation).await?)
+    }
+
+    pub async fn begin_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        instruction: &str,
+    ) -> Result<bool, ServiceError> {
+        Ok(self
+            .store
+            .begin_work_instruction(route, generation, instruction)
+            .await?)
+    }
+
+    pub async fn settle_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        instruction: &str,
+        outcome: chapchoo_persistence::WorkInboxOutcome,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .settle_work_instruction(route, generation, instruction, outcome)
+            .await?)
+    }
+
+    pub async fn accept_agent_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        instruction: &chapchoo_persistence::WorkInstructionDraft<'_>,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .accept_agent_work_instruction(route, instruction)
+            .await?)
+    }
+
+    pub async fn reserve_work_inbox(
+        &self,
+        route: WorkSessionRoute<'_>,
+        target: &chapchoo_persistence::ConversationDeliveryTarget,
+    ) -> Result<Option<chapchoo_persistence::WorkInboxNotice>, ServiceError> {
+        Ok(self.store.reserve_work_inbox(route, target).await?)
+    }
+
+    pub async fn check_work_inbox(
+        &self,
+        route: WorkSessionRoute<'_>,
+        target: &chapchoo_persistence::ConversationDeliveryTarget,
+        id: &str,
+        attempt: &str,
+    ) -> Result<bool, ServiceError> {
+        Ok(self
+            .store
+            .check_work_inbox(route, target, id, attempt)
+            .await?)
+    }
+
+    pub async fn settle_work_inbox(
+        &self,
+        route: WorkSessionRoute<'_>,
+        target: &chapchoo_persistence::ConversationDeliveryTarget,
+        id: &str,
+        attempt: &str,
+        outcome: chapchoo_persistence::WorkInboxOutcome,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .settle_work_inbox(route, target, id, attempt, outcome)
+            .await?)
+    }
+
+    pub async fn accept_work_report(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        report: &chapchoo_persistence::WorkReport<'_>,
+    ) -> Result<String, ServiceError> {
+        Ok(self
+            .store
+            .accept_work_report(route, generation, report)
+            .await?)
+    }
+
+    pub async fn work_sessions_available(
+        &self,
+        route: WorkSessionRoute<'_>,
+    ) -> Result<bool, ServiceError> {
+        Ok(self.store.work_sessions_available(route).await?)
+    }
+
+    pub async fn accept_work_assignment(
+        &self,
+        source: &ConnectorSource<'_>,
+        main: &str,
+        scope: chapchoo_persistence::TaskOwnerScope<'_>,
+        request_id: &str,
+        assignment: chapchoo_persistence::WorkSessionAssignment<'_>,
+    ) -> Result<chapchoo_persistence::WorkSessionSummary, ServiceError> {
+        if !self
+            .work_sessions_available(WorkSessionRoute {
+                source,
+                agent_id: scope.agent_id,
+                main_conversation_id: main,
+            })
+            .await?
+        {
+            return Err(ServiceError::domain(DomainReason::InvalidTransition));
+        }
+        Ok(self
+            .store
+            .accept_work_session_assignment(source, main, scope, request_id, assignment)
+            .await?)
+    }
+
     pub async fn poll_work_request(
         &self,
         route: WorkSessionRoute<'_>,

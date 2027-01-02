@@ -90,6 +90,8 @@ pub use chapchoo_domain::MAX_NATIVE_INPUT_FRAME_BYTES;
 const MAX_LINE: usize = MAX_NATIVE_INPUT_FRAME_BYTES;
 const MAX_REQUESTS: usize = 32;
 type Recorder = Arc<dyn Fn(&str) -> Result<(), Error> + Send + Sync>;
+type PrivateNoticeReceipt =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send>>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureReplay {
     FromStart,
@@ -252,6 +254,19 @@ impl Pending {
 }
 type Requests = Arc<Mutex<BTreeMap<String, (chapchoo_domain::SourcePosition, Pending)>>>;
 /// One admitted task delivery tied to the current working launch and turn.
+pub struct NativePrivateNotice {
+    pub owner: NativeAuthenticationBinding,
+    pub target: NativeTextTarget,
+    pub marker: String,
+    pub text: ConversationText,
+}
+
+impl fmt::Debug for NativePrivateNotice {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("NativePrivateNotice([REDACTED])")
+    }
+}
+
 pub struct NativeTaskOperation {
     pub input: NativeInputOperation,
     pub owner: NativeAuthenticationBinding,
@@ -401,6 +416,12 @@ enum Command {
         OwnedSemaphorePermit,
         oneshot::Sender<Result<(), Error>>,
     ),
+    PrivateNotice {
+        operation: NativePrivateNotice,
+        route: ContinuationRoute,
+        permit: OwnedSemaphorePermit,
+        result: oneshot::Sender<Result<PrivateNoticeReceipt, Error>>,
+    },
     Continuation(
         NativeNormalEnding,
         ConversationText,
@@ -788,6 +809,15 @@ impl NativeOwner {
                         };
                         let _ = result.send(outcome);
                     }
+                    Command::PrivateNotice {
+                        operation,
+                        route,
+                        permit,
+                        result,
+                    } => {
+                        let ready = state.present_private_notice(operation, &route, permit);
+                        let _ = result.send(ready);
+                    }
                     Command::Continuation(ending, text, operation, models, _permit, result) => {
                         let outcome = tokio::select! {
                             _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
@@ -1125,6 +1155,29 @@ impl NativeHandle {
             .try_send(Command::Task(operation, models, permit, result))
             .map_err(|_| Error::NotAdmitted)?;
         rx.await.map_err(|_| Error::DeliveryUncertain)?
+    }
+
+    pub async fn present_private_notice(
+        &self,
+        operation: NativePrivateNotice,
+        route: ContinuationRoute,
+    ) -> Result<(), Error> {
+        let size = u32::try_from(operation.text.as_str().len()).map_err(|_| Error::NotAdmitted)?;
+        let permit = self
+            .payload_budget
+            .clone()
+            .try_acquire_many_owned(size)
+            .map_err(|_| Error::NotAdmitted)?;
+        let (result, rx) = oneshot::channel();
+        self.sender
+            .try_send(Command::PrivateNotice {
+                operation,
+                route,
+                permit,
+                result,
+            })
+            .map_err(|_| Error::NotAdmitted)?;
+        rx.await.map_err(|_| Error::DeliveryUncertain)??.await
     }
 
     /// Consume a caller-authorized continuation at its exact live ending. A
@@ -1626,6 +1679,31 @@ impl State {
         .await?;
         Ok(Box::pin(pending))
     }
+    fn present_private_notice(
+        &self,
+        operation: NativePrivateNotice,
+        route: &ContinuationRoute,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<PrivateNoticeReceipt, Error> {
+        let live = self.live.as_ref().ok_or(Error::NotAdmitted)?;
+        if self.blocked
+            || live.protocol.is_finished()
+            || !authentication::same_application(&live._authentication, &operation.owner)
+        {
+            return Err(Error::NotAdmitted);
+        }
+        let Some(Session::AppServer(thread)) = &live.session else {
+            return Err(Error::NotAdmitted);
+        };
+        let pending = route.publish(|| {
+            thread.present_private_notice(&operation.target, &operation.marker, &operation.text)
+        })?;
+        Ok(Box::pin(async move {
+            let _permit = permit;
+            pending.await
+        }))
+    }
+
     async fn dispatch_task(
         &mut self,
         operation: NativeTaskOperation,
