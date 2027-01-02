@@ -1,4 +1,5 @@
 import Foundation
+import GRPCCore
 import Observation
 import SwiftUI
 
@@ -15,11 +16,14 @@ struct WorkSessionLinks: View {
     Group {
       if let error = state.error {
         ChapchooRetryNotice(message: error) {
-          Task { await state.refresh(active: active, task: task) }
+          Task { await state.retry(active: active, task: task) }
         }
       }
       if !state.sessions.isEmpty {
-        Text("Work Sessions").font(.headline)
+        HStack(spacing: ChapchooMetrics.smallSpacing) {
+          Text("Work Sessions").font(.headline)
+          Text(state.sessionCount, format: .number).font(.footnote).foregroundStyle(.secondary)
+        }
         VStack(spacing: 0) {
           ForEach(state.sessions, id: \.sessionID) { session in
             if session.sessionID != state.sessions.first?.sessionID {
@@ -53,22 +57,37 @@ struct WorkSessionLinks: View {
           }
         }
         .chapchooCard()
+        if state.nextSessions != nil {
+          Button("More Work Sessions") {
+            Task { await state.refresh(active: active, task: task, more: .sessions) }
+          }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+          .disabled(state.paging)
+        }
       }
       if !state.coordination.isEmpty {
-        DisclosureGroup("Recent Coordination") {
-          VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
-            ForEach(state.coordination, id: \.eventID) { event in
-              VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
-                Text(workCoordinationLabel(event.kind)).font(.subheadline.weight(.semibold))
-                Text(event.sessionTitle).font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
+          Text("Work Coordination").font(.headline)
+          ForEach(state.coordination, id: \.eventID) { event in
+            VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+              Text(workCoordinationLabel(event.kind)).font(.subheadline.weight(.semibold))
+              Text(event.sessionTitle).font(.footnote).foregroundStyle(.secondary)
+              HStack {
+                Text(event.kind == "OWNER_INSTRUCTION" ? "You → Main Agent" : "Codex → Main Agent")
                 Text(
                   Date(timeIntervalSince1970: Double(event.occurredAtMs) / 1000),
                   format: .dateTime.month().day().hour().minute()
                 )
-                .font(.caption).foregroundStyle(.secondary)
-              }
+              }.font(.caption).foregroundStyle(.secondary)
             }
-          }.padding(.vertical, ChapchooMetrics.smallSpacing)
+          }
+          if state.nextCoordination != nil {
+            Button("Earlier Work Coordination") {
+              Task { await state.refresh(active: active, task: task, more: .coordination) }
+            }
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+            .disabled(state.paging)
+          }
         }
       }
     }
@@ -85,23 +104,101 @@ struct WorkSessionLinks: View {
 @MainActor
 @Observable
 private final class WorkSessionListState {
+  enum Section { case sessions, coordination }
   private(set) var sessions: [Session] = []
   private(set) var coordination: [Chapchoo_Computers_WorkSessionCoordinationEvent] = []
+  private(set) var sessionCount = 0
+  private(set) var nextSessions: String?
+  private(set) var nextCoordination: String?
+  private(set) var paging = false
   private(set) var error: String?
   private var refreshID = 0
+  private var pendingRefresh = false
+  private var failedPage: Section?
 
-  func refresh(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest) async {
+  func retry(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest) async {
+    await refresh(active: active, task: task, more: failedPage)
+  }
+
+  func refresh(
+    active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, more: Section? = nil
+  ) async {
+    guard !paging else {
+      if more == nil { pendingRefresh = true }
+      return
+    }
+    var input = Chapchoo_Computers_WorkSessionListRequest()
+    input.agentID = task.agentID
+    input.taskID = task.taskID
+    switch more {
+    case .sessions:
+      guard let nextSessions else { return }
+      input.sessionsBefore = nextSessions
+    case .coordination:
+      guard let nextCoordination else { return }
+      input.coordinationBefore = nextCoordination
+    case nil: break
+    }
+    paging = more != nil
+    defer {
+      if more != nil {
+        paging = false
+        if pendingRefresh {
+          pendingRefresh = false
+          Task { await refresh(active: active, task: task) }
+        }
+      }
+    }
     refreshID += 1
     let request = refreshID
     do {
-      let result = try await active.listWorkSessions(task)
+      let result = try await active.listWorkSessions(input)
       guard !Task.isCancelled, request == refreshID else { return }
-      sessions = result.sessions
-      coordination = result.coordination
-      error = nil
+      sessionCount = max(Int(result.sessionCount), result.sessions.count)
+      let sessionCursor = result.hasNextSessionsBefore ? result.nextSessionsBefore : nil
+      let coordinationCursor =
+        result.hasNextCoordinationBefore ? result.nextCoordinationBefore : nil
+      switch more {
+      case .sessions:
+        let ids = Set(sessions.map(\.sessionID))
+        sessions += result.sessions.filter { !ids.contains($0.sessionID) }
+        nextSessions = sessionCursor
+      case .coordination:
+        let ids = Set(coordination.map(\.eventID))
+        coordination += result.coordination.filter { !ids.contains($0.eventID) }
+        nextCoordination = coordinationCursor
+      case nil:
+        let sessionIDs = Set(result.sessions.map(\.sessionID))
+        let eventIDs = Set(result.coordination.map(\.eventID))
+        let retainedSessions =
+          sessions.contains { sessionIDs.contains($0.sessionID) }
+          ? sessions.filter { !sessionIDs.contains($0.sessionID) } : []
+        let retainedCoordination =
+          coordination.contains { eventIDs.contains($0.eventID) }
+          ? coordination.filter { !eventIDs.contains($0.eventID) } : []
+        if retainedSessions.isEmpty { nextSessions = sessionCursor }
+        if retainedCoordination.isEmpty { nextCoordination = coordinationCursor }
+        sessions = result.sessions + retainedSessions
+        coordination = result.coordination + retainedCoordination
+      }
+      if more != nil || failedPage == nil {
+        failedPage = nil
+        error = nil
+      }
     } catch {
       guard !Task.isCancelled, request == refreshID else { return }
-      self.error = ClientModel.message(error)
+      if (error as? RPCError)?.code == .unimplemented {
+        sessions = []
+        coordination = []
+        sessionCount = 0
+        nextSessions = nil
+        nextCoordination = nil
+        failedPage = nil
+        self.error = nil
+      } else {
+        failedPage = more
+        self.error = ClientModel.message(error)
+      }
     }
   }
 }
@@ -123,8 +220,10 @@ private struct WorkSessionView: View {
   let session: Session
   let agent: ClientAgent
   @State private var state: WorkSessionState
-  @State private var confirmStop = false
-  @State private var confirmAll = false
+  @Environment(\.dismiss) private var dismiss
+  @State private var transcript = TranscriptScroll()
+  @State private var visibleHead: Int64?
+  @State private var scrollIdle = true
   @State private var resendConfirmation: TimelineItem?
 
   init(
@@ -139,59 +238,108 @@ private struct WorkSessionView: View {
   }
 
   var body: some View {
-    WorkSessionApprovals(active: active, agentID: task.agentID, sessionID: session.sessionID) {
-      approvals, select in
-      sessionContent(approvals: approvals, select: select)
-    }
-  }
-
-  private func sessionContent(
-    approvals: [WorkSessionApproval], select: @escaping (WorkSessionApproval) -> Void
-  ) -> some View {
     @Bindable var state = state
+    let current = state.current ?? session
+    let canSend =
+      current.canInstruct && !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let showStop = current.canStop && !canSend
+    let livePlan =
+      current.state == "RUNNING"
+      ? state.items.last(where: { item in
+        item.kind == "PLAN" && item.fields.contains { $0.name == "TOOL_OUTPUT" }
+      }) : nil
+    let timeline = state.items.filter { $0.ordinal != livePlan?.ordinal }
+    let earlier =
+      scrollIdle && !state.reading && visibleHead == state.nextBefore ? visibleHead : nil
     return ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
       ChapchooStack(gap: .group) {
-        Text(workSessionStatus(state.current ?? session)).font(.footnote).foregroundStyle(
-          .secondary)
         if !state.loaded && state.error == nil {
           ProgressView().frame(maxWidth: .infinity)
         }
         if let error = state.error {
-          ChapchooRetryNotice(message: error) { Task { await state.read() } }
+          ChapchooRetryNotice(message: error) { Task { await state.retryRead() } }
         }
-        if let nextBefore = state.nextBefore {
-          Button("Earlier Work Session Events") { Task { await state.read(before: nextBefore) } }
-            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-            .disabled(state.reading)
-        }
-        ForEach(state.items, id: \.ordinal) { item in
-          WorkSessionEvent(item: item, agent: agent)
-          if item.hasResendInstructionID {
-            Button("Resend Instruction") { resendConfirmation = item }
-              .buttonStyle(.bordered)
-              .disabled(state.performing)
+        VStack(alignment: .leading, spacing: ChapchooTheme.contentPadding) {
+          if let cursor = state.nextBefore, state.error == nil {
+            Color.clear.frame(height: 1)
+              .accessibilityHidden(true)
+              .onScrollVisibilityChange { visible in
+                if visible {
+                  visibleHead = cursor
+                } else if visibleHead == cursor {
+                  visibleHead = nil
+                }
+              }
+              .id("head-\(cursor)")
+          }
+          ForEach(timeline, id: \.ordinal) { item in
+            VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+              WorkSessionEvent(item: item, agent: agent)
+              if item.hasResendInstructionID {
+                Button("Resend Instruction") { resendConfirmation = item }
+                  .buttonStyle(.bordered)
+                  .disabled(state.performing)
+              }
+            }
+            .id(String(item.ordinal))
           }
         }
-        ForEach(approvals) { request in
-          WorkSessionApprovalButton(request: request) { select(request) }
+        .scrollTargetLayout()
+        if let reason = workSessionTerminalReason(current.state) {
+          Text(reason).font(.subheadline).foregroundStyle(.secondary)
         }
       }
     }
+    .transcriptScroll(
+      $transcript, latest: timeline.last.map { String($0.ordinal) }, tolerance: 1
+    )
+    .onScrollPhaseChange { _, phase in scrollIdle = phase == .idle }
+    .onChange(of: earlier) { _, cursor in
+      if let cursor, state.error == nil { Task { await state.read(before: cursor) } }
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .safeAreaInset(edge: .top) {
+      HStack(spacing: ChapchooMetrics.smallSpacing) {
+        Text(verbatim: "Codex")
+        Text(workSessionStatus(current))
+        Spacer()
+        Text(active.isMac ? "Paired Mac" : "Agent Computer")
+      }
+      .font(.footnote).foregroundStyle(.secondary)
+      .padding(.horizontal, ChapchooTheme.contentPadding)
+      .padding(.vertical, ChapchooMetrics.smallSpacing)
+      .background(.bar)
+    }
     .safeAreaInset(edge: .bottom) {
-      if (state.current ?? session).canInstruct {
-        HStack(alignment: .bottom, spacing: ChapchooMetrics.mediumSpacing) {
-          TextField("Message Codex", text: $state.draft, axis: .vertical)
-            .textFieldStyle(.roundedBorder).lineLimit(1...4)
-          Button {
-            Task { await state.send() }
-          } label: {
-            Image(systemName: "arrow.up")
-              .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
+      if current.canInstruct || current.canStop {
+        VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+          if let livePlan { WorkSessionEvent(item: livePlan, agent: agent) }
+          HStack(alignment: .bottom, spacing: ChapchooMetrics.mediumSpacing) {
+            if current.canInstruct {
+              TextField(
+                ["FAILED", "FINISHED", "STOPPED"].contains(current.state)
+                  ? "Message Codex to Resume" : "Message Codex",
+                text: $state.draft, axis: .vertical
+              )
+              .textFieldStyle(.roundedBorder).lineLimit(1...4)
+            } else {
+              Spacer()
+            }
+            Button {
+              if canSend {
+                Task { await state.send() }
+              } else {
+                Task { await state.stop() }
+              }
+            } label: {
+              Image(systemName: showStop ? "stop.fill" : "arrow.up")
+                .frame(
+                  minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
+            }
+            .accessibilityLabel(showStop ? "Stop Work Session" : "Send")
+            .buttonStyle(.borderedProminent)
+            .disabled(state.performing || (!showStop && !canSend))
           }
-          .accessibilityLabel("Send")
-          .buttonStyle(.borderedProminent)
-          .disabled(
-            state.performing || state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(ChapchooTheme.contentPadding)
         .background(.bar)
@@ -199,33 +347,8 @@ private struct WorkSessionView: View {
     }
     .navigationTitle(session.title)
     .navigationBarTitleDisplayMode(.inline)
-    .toolbar {
-      ToolbarItem(placement: .primaryAction) {
-        Menu {
-          if (state.current ?? session).canStop {
-            Button("Stop Work Session", systemImage: "stop", role: .destructive) {
-              confirmStop = true
-            }
-          }
-          Button("Stop All Work", systemImage: "stop.circle", role: .destructive) {
-            confirmAll = true
-          }
-        } label: {
-          Image(systemName: "ellipsis.circle").accessibilityLabel("Work Session Actions")
-        }
-        .disabled(state.performing)
-      }
-    }
-    .confirmationDialog(
-      "Stop this work session?", isPresented: $confirmStop, titleVisibility: .visible
-    ) {
-      Button("Stop Work Session", role: .destructive) { Task { await state.stop() } }
-    }
-    .confirmationDialog(
-      "Stop the main conversation and active work sessions?", isPresented: $confirmAll,
-      titleVisibility: .visible
-    ) {
-      Button("Stop All Work", role: .destructive) { Task { await state.stop(all: true) } }
+    .onChange(of: state.unsupported) { _, unsupported in
+      if unsupported { dismiss() }
     }
     .task(id: session.sessionID) {
       await state.read()
@@ -257,13 +380,14 @@ private final class WorkSessionState {
   private(set) var items: [TimelineItem] = []
   private(set) var nextBefore: Int64?
   private(set) var loaded = false
+  private(set) var unsupported = false
+  private var retryCursor: Int64?
   private(set) var reading = false
   private var refreshNeeded = false
   private(set) var error: String?
   var draft = ""
   private var request: (id: String, text: String)?
   private(set) var performing = false
-  private var allStopRequest: String?
   private var resendRequests: [String: String] = [:]
 
   init(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, session: Session) {
@@ -336,11 +460,19 @@ private final class WorkSessionState {
       if !loaded || before != nil { nextBefore = page.hasNextBefore ? page.nextBefore : nil }
       loaded = true
       error = nil
+      retryCursor = nil
     } catch is CancellationError {
       return
+    } catch let failure as RPCError where failure.code == .unimplemented {
+      unsupported = true
     } catch {
       self.error = ClientModel.message(error)
+      retryCursor = before
     }
+  }
+
+  func retryRead() async {
+    await read(before: retryCursor)
   }
 
   func resend(_ item: TimelineItem) async {
@@ -388,8 +520,8 @@ private final class WorkSessionState {
     }
   }
 
-  func stop(all: Bool = false) async {
-    guard !performing else { return }
+  func stop() async {
+    guard !performing, (current ?? session).canStop else { return }
     performing = true
     defer { performing = false }
     var input = Chapchoo_Computers_WorkSessionOwnerStop()
@@ -397,17 +529,7 @@ private final class WorkSessionState {
     let latest = current ?? session
     if latest.hasGeneration { input.generation = latest.generation }
     do {
-      if all {
-        let id = allStopRequest ?? UUID().uuidString
-        allStopRequest = id
-        var allInput = Chapchoo_Conversations_OwnerAllStopRequest()
-        allInput.agentID = task.agentID
-        allInput.requestID = id
-        try await active.stopAllAgentWork(allInput)
-        allStopRequest = nil
-      } else {
-        try await active.stopWorkSession(input)
-      }
+      try await active.stopWorkSession(input)
       await read()
     } catch {
       self.error = ClientModel.message(error)
@@ -419,6 +541,23 @@ struct WorkSessionEvent: View {
   let item: Chapchoo_Computers_WorkSessionTimelineItem
   let agent: ClientAgent
   private struct TextPart: Decodable { let text: String }
+  private struct Command: Decodable {
+    let command: String
+    let cwd: String?
+  }
+  private struct CommandResult: Decodable {
+    let aggregatedOutput: String?
+    let exitCode: Int?
+  }
+  private struct FileChange: Decodable {
+    let path: String
+    let diff: String
+  }
+  private struct PlanStep: Decodable {
+    enum Status: String, Decodable { case pending, inProgress, completed }
+    let step: String
+    let status: Status
+  }
 
   private var message: String {
     if item.hasInstructionText { return item.instructionText }
@@ -436,14 +575,13 @@ struct WorkSessionEvent: View {
     let assignment = item.kind == "ASSIGNMENT" || item.kind == "AGENT"
     if tool || !message.isEmpty {
       VStack(alignment: owner ? .trailing : .leading, spacing: ChapchooMetrics.smallSpacing) {
-        if tool {
+        if item.kind == "PLAN" {
+          plan
+        } else if tool {
           DisclosureGroup(
             field("TITLE").isEmpty ? String(localized: "Codex Activity") : field("TITLE")
           ) {
-            let output = ["TOOL_OUTPUT", "LOCATIONS", "DESCRIPTION"].map(field).first {
-              !$0.isEmpty
-            }
-            Text(verbatim: output ?? message).font(.footnote.monospaced()).textSelection(.enabled)
+            output
           }
           .padding(ChapchooTheme.contentPadding)
           .chapchooCard()
@@ -472,6 +610,69 @@ struct WorkSessionEvent: View {
     }
   }
 
+  @ViewBuilder
+  private var plan: some View {
+    if let steps = decoded([PlanStep].self, from: "TOOL_OUTPUT"), !steps.isEmpty {
+      let completed = steps.filter { $0.status == .completed }.count
+      DisclosureGroup {
+        ForEach(Array(steps.enumerated()), id: \.offset) { _, entry in
+          Label {
+            Text(verbatim: entry.step)
+          } icon: {
+            switch entry.status {
+            case .pending: Image(systemName: "circle").accessibilityLabel("Pending")
+            case .inProgress: Image(systemName: "circle.inset.filled").accessibilityLabel("Running")
+            case .completed: Image(systemName: "checkmark.circle").accessibilityLabel("Completed")
+            }
+          }.font(.footnote)
+        }
+      } label: {
+        HStack {
+          Text("Plan")
+          Spacer()
+          Text(verbatim: "\(completed)/\(steps.count)").foregroundStyle(.secondary)
+        }
+      }.padding(ChapchooTheme.contentPadding).chapchooCard()
+    } else if !message.isEmpty {
+      DisclosureGroup("Plan") {
+        MarkdownContent(source: message)
+      }.padding(ChapchooTheme.contentPadding).chapchooCard()
+    }
+  }
+
+  @ViewBuilder
+  private var output: some View {
+    VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+      if let execution = decoded(Command.self, from: "TOOL_INPUT") {
+        if let cwd = execution.cwd {
+          Text(verbatim: cwd).foregroundStyle(.secondary)
+        }
+        Text(verbatim: execution.command)
+        if let result = decoded(CommandResult.self, from: "TOOL_OUTPUT") {
+          if let output = result.aggregatedOutput, !output.isEmpty { Text(verbatim: output) }
+          if let exitCode = result.exitCode { Text("Exit Code \(exitCode)") }
+        }
+      } else if let patches = decoded([FileChange].self, from: "TOOL_INPUT"), !patches.isEmpty {
+        ForEach(Array(patches.enumerated()), id: \.offset) { _, patch in
+          let lines = patch.diff.split(separator: "\n")
+          let additions = lines.filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") }.count
+          let removals = lines.filter { $0.hasPrefix("-") && !$0.hasPrefix("---") }.count
+          Text(verbatim: "\(patch.path) · +\(additions) −\(removals)").fontWeight(.semibold)
+          Text(verbatim: patch.diff)
+        }
+      } else {
+        Text(
+          verbatim: ["TOOL_OUTPUT", "LOCATIONS", "DESCRIPTION"].map(field).first {
+            !$0.isEmpty
+          } ?? message)
+      }
+    }.font(.footnote.monospaced()).textSelection(.enabled)
+  }
+
+  private func decoded<T: Decodable>(_ type: T.Type, from name: String) -> T? {
+    try? JSONDecoder().decode(type, from: Data(field(name).utf8))
+  }
+
   private func field(_ name: String) -> String {
     let data = item.fields.first { $0.name == name }?.body ?? Data()
     return String(decoding: data, as: UTF8.self)
@@ -480,7 +681,24 @@ struct WorkSessionEvent: View {
 
 private func workSessionStatus(_ session: Session) -> LocalizedStringKey {
   if session.awaitingApproval { return "Waiting for Approval" }
+  if session.state == "QUEUED" {
+    switch session.queueReason {
+    case "CAPACITY": return "Waiting for a Free Slot"
+    case "TASK_PAUSED": return "Task Paused"
+    case "WAITING_TO_START": return "Waiting to Start"
+    default: break
+    }
+  }
   return workSessionStatus(session.state)
+}
+
+private func workSessionTerminalReason(_ state: String) -> LocalizedStringKey? {
+  switch state {
+  case "FAILED": "Codex ended before completing this session."
+  case "INTERRUPTED": "The worker stopped before its result could be confirmed."
+  case "UNCERTAIN": "This session’s outcome is unconfirmed."
+  default: nil
+  }
 }
 
 private func workSessionStatus(_ state: String) -> LocalizedStringKey {
@@ -687,6 +905,58 @@ private final class WorkSessionApprovalState {
   }
 }
 
+struct StopAllAgentWorkButton: View {
+  let active: ActiveClient
+  let agentID: String
+  @State private var supported = false
+  @State private var confirming = false
+  @State private var stopping = false
+  @State private var error: String?
+  @State private var requestID: String?
+
+  var body: some View {
+    Group {
+      if supported {
+        Button("Stop All Work", systemImage: "stop.circle") { confirming = true }
+          .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
+          .disabled(stopping)
+        if let error { ChapchooNotice(message: error) }
+      }
+    }
+    .confirmationDialog(
+      "Stop the main conversation and active work sessions?",
+      isPresented: $confirming, titleVisibility: .visible
+    ) {
+      Button("Stop All Work", role: .destructive) { Task { await stop() } }
+    }
+    .task(id: agentID) {
+      var request = Chapchoo_Computers_AgentRequest()
+      request.agentID = agentID
+      if let setting = try? await active.getWorkSessionLimit(request), !Task.isCancelled {
+        supported = setting.limit > 0
+      }
+    }
+  }
+
+  private func stop() async {
+    guard !stopping else { return }
+    let id = requestID ?? UUID().uuidString
+    requestID = id
+    stopping = true
+    error = nil
+    defer { stopping = false }
+    var request = Chapchoo_Conversations_OwnerAllStopRequest()
+    request.agentID = agentID
+    request.requestID = id
+    do {
+      try await active.stopAllAgentWork(request)
+      requestID = nil
+    } catch {
+      self.error = ClientModel.message(error)
+    }
+  }
+}
+
 struct WorkSessionLimitForm: View {
   let active: ActiveClient
   let agentID: String
@@ -721,6 +991,10 @@ struct WorkSessionLimitForm: View {
             if let error = state.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
           }
         }.padding(.vertical, ChapchooMetrics.mediumSpacing)
+      } else if let error = state.error {
+        ChapchooRetryNotice(message: error) {
+          Task { await state.load(active: active, agentID: agentID) }
+        }
       }
     }
     .task(id: agentID) {
@@ -739,11 +1013,20 @@ private final class WorkSessionLimitState {
   private(set) var error: String?
 
   func load(active: ActiveClient, agentID: String) async {
+    error = nil
     var request = Chapchoo_Computers_AgentRequest()
     request.agentID = agentID
-    if let current = try? await active.getWorkSessionLimit(request), !Task.isCancelled {
+    do {
+      let current = try await active.getWorkSessionLimit(request)
+      try Task.checkCancellation()
       setting = current
       value = String(current.limit)
+    } catch is CancellationError {
+      return
+    } catch let failure as RPCError where failure.code == .unimplemented {
+      setting = nil
+    } catch {
+      self.error = ClientModel.message(error)
     }
   }
 

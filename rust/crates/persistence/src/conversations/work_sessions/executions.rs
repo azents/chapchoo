@@ -186,12 +186,23 @@ macro_rules! settle_unknown_instructions {
 
 macro_rules! report_failure {
     ($connection:expr, $dialect:expr, $session:expr, $generation:expr, $now:expr, $outcome:expr) => {{
-        let (event, body) = match $outcome {
-            WorkSessionTerminal::Failed => (
+        let consumed = diesel::sql_query($dialect.query(
+            "SELECT COUNT(*) AS total FROM work_session_assignments a
+             JOIN work_sessions s ON s.assignment_id=a.id WHERE s.id=? AND a.recovery_consumed",
+        ))
+        .bind::<IdentitySql, _>($session)
+        .get_result::<Count>($connection)
+        .await?.total > 0;
+        let (event, body) = match ($outcome, consumed) {
+            (WorkSessionTerminal::Failed, true) => (
+                "terminal-failed",
+                "The work session failed again without verified progress. Automatic recovery is exhausted. In the main chat, explain what failed and give the owner a concrete next step.",
+            ),
+            (WorkSessionTerminal::Failed, false) => (
                 "terminal-failed",
                 "The work session ended abnormally. Review its retained activity before deciding how to continue.",
             ),
-            WorkSessionTerminal::Interrupted => (
+            (WorkSessionTerminal::Interrupted, _) => (
                 "terminal-interrupted",
                 "The work session process exited without a confirmed result. Review its retained activity before repeating any action.",
             ),

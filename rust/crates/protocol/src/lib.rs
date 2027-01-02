@@ -460,6 +460,7 @@ pub mod computers {
         WorkSessionOwnerScope,
         WorkSessionRow,
         WorkSessionList,
+        WorkSessionListRequest,
         WorkSessionCoordinationEvent,
         WorkSessionTimelineRequest,
         WorkSessionTimeline,

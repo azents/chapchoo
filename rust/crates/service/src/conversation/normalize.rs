@@ -138,6 +138,9 @@ pub fn normalize_captured_event(
         {
             records.extend(app_server::message(method, envelope.params.get(), native)?);
         }
+        "turn/plan/updated" if envelope.id.is_none() => {
+            records.push(app_server::plan(envelope.params.get(), native)?);
+        }
         method @ ("turn/started" | "turn/completed") if envelope.id.is_none() => {
             let (state, status) = app_server::turn(method, envelope.params.get(), native)?;
             records.push(state);

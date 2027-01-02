@@ -659,6 +659,7 @@ fn event_native(raw: &str) -> Result<NativeConversationId, Error> {
         "item/started"
         | "item/completed"
         | "item/agentMessage/delta"
+        | "turn/plan/updated"
         | "turn/started"
         | "turn/completed"
         | "thread/status/changed" => {

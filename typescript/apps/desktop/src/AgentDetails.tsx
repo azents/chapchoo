@@ -1,4 +1,5 @@
 import { GitHubTools } from "@chapchoo/chat/GitHubTools";
+import { WorkSessionLimit } from "@chapchoo/chat/WorkSessionLimit";
 import { ComputerControls } from "@chapchoo/chat/components/ComputerControls";
 import { SystemPrompt } from "@chapchoo/chat/components/SystemPrompt";
 import {
@@ -37,6 +38,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { invokeClient } from "./clientProtocol";
 import { connectionErrorKind } from "./clientConnections";
 import { useRemoteComputer } from "./useRemoteComputer";
+import { useAgentTaskClient } from "./useAgentTaskClient";
 import type { ClientScope } from "./clientProtocol";
 import type { Agent, AgentOperations, Profile, ProfileDraft } from "./desktop";
 import type { ReactElement } from "react";
@@ -95,6 +97,7 @@ export function AgentDetails({
   }, []);
   const isMounted = (): boolean => mounted.current;
   const remote = useRemoteComputer(scope);
+  const workClient = useAgentTaskClient(scope).work;
   const computer = remote.computer;
   const confirmation = remote.actions.confirmation;
   const locale = navigator.language;
@@ -208,6 +211,12 @@ export function AgentDetails({
           onEdit={edit}
         />
         <SystemPrompt {...prompt} />
+        <WorkSessionLimit
+          key={agent.id}
+          agentId={agent.id}
+          client={workClient}
+          locale={locale}
+        />
         <GitHubTools
           locale={locale}
           key={agent.id}

@@ -12,11 +12,26 @@ impl ComputersService {
         &self,
         actor: OwnerAdmission<'_>,
         scope: &TaskOwnerScope<'_>,
+        before: Option<&str>,
+        limit: i64,
         clock: AcceptanceTime,
-    ) -> Result<Vec<WorkSessionOverview>, ServiceError> {
+    ) -> Result<(Vec<WorkSessionOverview>, u32), ServiceError> {
         Ok(self
             .store
-            .list_owner_work_sessions(actor, scope, clock.now()?)
+            .list_owner_work_sessions(actor, scope, before, limit, clock.now()?)
+            .await?)
+    }
+
+    pub async fn owner_work_session(
+        &self,
+        actor: OwnerAdmission<'_>,
+        scope: &TaskOwnerScope<'_>,
+        session: &str,
+        clock: AcceptanceTime,
+    ) -> Result<WorkSessionOverview, ServiceError> {
+        Ok(self
+            .store
+            .owner_work_session(actor, scope, session, clock.now()?)
             .await?)
     }
 
@@ -24,11 +39,13 @@ impl ComputersService {
         &self,
         actor: OwnerAdmission<'_>,
         scope: &TaskOwnerScope<'_>,
+        before: Option<&str>,
+        limit: i64,
         clock: AcceptanceTime,
     ) -> Result<Vec<WorkCoordinationEvent>, ServiceError> {
         Ok(self
             .store
-            .owner_work_coordination(actor, scope, clock.now()?)
+            .owner_work_coordination(actor, scope, before, limit, clock.now()?)
             .await?)
     }
 

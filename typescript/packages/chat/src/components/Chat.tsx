@@ -20,8 +20,9 @@ import {
   ScrollArea,
   Text,
 } from "@mantine/core";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { WorkSessionApprovals } from "../WorkSessionApprovals";
+import { WorkSessionStopAll } from "../WorkSessionStopAll";
 import { AgentTasks, taskCopy } from "../AgentTasks";
 import { ChatPresence } from "../ChatPresence";
 import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
@@ -33,6 +34,7 @@ import { ReturnToLatest } from "../ReturnToLatest";
 import { ActivitySettings } from "./ActivitySettings";
 import classes from "./Chat.module.css";
 import { ComposerFilePicker, ComposerFiles } from "./ChatFiles";
+import { ChatIcon } from "./ChatIcon";
 import { ConversationBody, ConversationContent } from "./ConversationBody";
 import { GitHubResultDetails } from "./ToolRecordDetails";
 import { RecentConversationRecord } from "./ConversationRecord";
@@ -42,51 +44,11 @@ import { SelectionPopup } from "./SelectionPopup";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { WorkSummary } from "./WorkSummary";
 import { workSessionCopy } from "../workSessionCopy";
-import type { WorkSessionRow } from "@chapchoo/rpc-client/wire/computers";
 import type { ChatProps, ChatSettingsPage, VoiceFailure } from "../types";
 import type { ReactElement, ReactNode, Ref } from "react";
 
 const composerActionSize = "2.75rem";
-const paths = {
-  offline:
-    "M2 2l20 20M2 9a16 16 0 0 1 4-2M11 5a16 16 0 0 1 11 4M5 13a11 11 0 0 1 5-2M16 11l3 2M9 17a5 5 0 0 1 6 0M12 20h.01",
-  waveform: "M3 10v4m4.5-8v12M12 3v18m4.5-14v10m4.5-7v4",
-  quietWaveform: "M3 12h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01m4.5 0h.01",
-  microphone:
-    "M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0V5Zm-4 5v1a7 7 0 0 0 14 0v-1m-7 8v4m-3 0h6",
-  microphoneOff:
-    "m3 3 18 18M15 11V5a3 3 0 0 0-5.8-1M9 9v2a3 3 0 0 0 5 2M5 10v1a7 7 0 0 0 12 5m2-4v-2m-7 8v4m-3 0h6",
-  close: "m6 6 12 12M18 6 6 18",
-  plus: "M12 5v14M5 12h14",
-  arrow: "M12 19V5m-6 6 6-6 6 6",
-  menu: "M4 6h16M4 12h16M4 18h16",
-  chevron: "m9 5 7 7-7 7",
-  chevronLeft: "m15 5-7 7 7 7",
-  chat: "M20 11a8 8 0 0 1-8 8H4l1-5a8 8 0 1 1 15-3Z",
-  activity: "M3 12h4l3-7 4 14 3-7h4",
-  error: "M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
-  check: "m5 12 4 4L19 6",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-  stop: "M6 6h12v12H6Z",
-  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2m0 16v2M2 12h2m16 0h2",
-};
-export function ChatIcon({ name }: { name: keyof typeof paths }): ReactElement {
-  return (
-    <svg
-      width="1.25rem"
-      height="1.25rem"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={paths[name]} />
-    </svg>
-  );
-}
+export { ChatIcon } from "./ChatIcon";
 
 function ChatActivityIndicator({
   error,
@@ -277,13 +239,8 @@ export function Chat(props: ChatProps): ReactElement {
   const sheet = props.taskSheet;
   const taskPage = sheet?.route.page;
   const taskDetail = taskPage === "detail";
-  const taskId = sheet?.route.page === "detail" ? sheet.route.id : undefined;
-  const [selectedWork, selectWork] = useState<{
-    taskId: string;
-    session: WorkSessionRow;
-  }>();
   const workSession =
-    selectedWork?.taskId === taskId ? selectedWork?.session : undefined;
+    sheet?.route.page === "detail" ? sheet.route.sessionId : undefined;
   const showTaskList =
     taskPage === "list" ||
     (sheet?.route.page === "detail" && sheet.route.from === "list");
@@ -306,12 +263,12 @@ export function Chat(props: ChatProps): ReactElement {
     ) {
       taskReturnFocus.current = document.activeElement;
     }
-    selectWork(undefined);
     sheet?.navigate(route);
   }
   const goBack = (): void => {
     if (settingsPage) settingsPages.onPageChange(null);
-    else if (workSession) selectWork(undefined);
+    else if (workSession && sheet?.route.page === "detail")
+      sheet.navigate({ ...sheet.route, sessionId: undefined }, true);
     else if (sheet)
       sheet.navigate({
         page: sheet.route.page === "detail" ? sheet.route.from : "preview",
@@ -363,7 +320,7 @@ export function Chat(props: ChatProps): ReactElement {
       row?.focus({ preventScroll: true });
       returnTo.current = null;
     }
-  }, [props.opened, settingsPage, taskPage]);
+  }, [props.opened, settingsPage, taskPage, workSession]);
   const wasPickerOpen = useRef<"model" | "permission" | null>(null);
   const pickerKind = picker?.editKind;
   useLayoutEffect(() => {
@@ -844,7 +801,6 @@ export function Chat(props: ChatProps): ReactElement {
           opened={props.opened}
           // Restore focus to the Chat Activity Indicator on return to the transcript.
           onExitTransitionEnd={(): void => {
-            selectWork(undefined);
             returnTo.current = null;
             if (props.historyOpened) {
               return;
@@ -907,10 +863,6 @@ export function Chat(props: ChatProps): ReactElement {
               <div className={classes.activityScroll}>
                 <AgentTasks
                   sheet={sheet}
-                  workSession={workSession}
-                  openWorkSession={(session) => {
-                    if (taskId) selectWork({ taskId, session });
-                  }}
                   agentId={agent.id}
                   workSessionAgent={{
                     name: agent.name,
@@ -965,6 +917,15 @@ export function Chat(props: ChatProps): ReactElement {
                 />
               )}
               {props.activityNotice}
+              {sheet?.client.work && props.opened && (
+                <WorkSessionStopAll
+                  key={agent.id}
+                  agentId={agent.id}
+                  client={sheet.client.work}
+                  locale={props.locale}
+                  cancel={c.cancel}
+                />
+              )}
               {refreshIssue ? (
                 <RetryNotice
                   message={refreshIssue}

@@ -19,7 +19,7 @@ service Agents {
   rpc GetInTeam(TeamAgentRequest) returns (Agent);
   rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
   rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
-  rpc ListWorkSessions(AgentTaskRequest) returns (WorkSessionList);
+  rpc ListWorkSessions(WorkSessionListRequest) returns (WorkSessionList);
   rpc WorkSessionHistory(WorkSessionTimelineRequest) returns (WorkSessionTimeline);
   rpc ReadWorkSessionField(WorkSessionTimelineMore) returns (WorkSessionTimelineField);
   rpc InstructWorkSession(WorkSessionOwnerInstruction) returns (WorkSessionInstructionReceipt);
@@ -118,12 +118,22 @@ message WorkSessionRow {
   bool awaiting_approval = 6;
   bool can_stop = 7;
   bool can_instruct = 8;
+  optional string queue_reason = 9;
+}
+message WorkSessionListRequest {
+  string agent_id = 1;
+  string task_id = 2;
+  optional string sessions_before = 3;
+  optional string coordination_before = 4;
 }
 message WorkSessionList {
   repeated WorkSessionRow sessions = 1;
   uint32 limit = 2;
   bool is_default_limit = 3;
   repeated WorkSessionCoordinationEvent coordination = 4;
+  optional string next_sessions_before = 5;
+  optional string next_coordination_before = 6;
+  uint32 session_count = 7;
 }
 message WorkSessionCoordinationEvent {
   string event_id = 1;
@@ -793,7 +803,7 @@ message LocalInputState { bool needs_execution = 1; }
 service LocalAgents {
   rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
   rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
-  rpc ListWorkSessions(AgentTaskRequest) returns (WorkSessionList);
+  rpc ListWorkSessions(WorkSessionListRequest) returns (WorkSessionList);
   rpc WorkSessionHistory(WorkSessionTimelineRequest) returns (WorkSessionTimeline);
   rpc ReadWorkSessionField(WorkSessionTimelineMore) returns (WorkSessionTimelineField);
   rpc InstructWorkSession(WorkSessionOwnerInstruction) returns (WorkSessionInstructionReceipt);

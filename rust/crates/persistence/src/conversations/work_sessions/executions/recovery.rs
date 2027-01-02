@@ -51,7 +51,6 @@ impl Store {
         if !(1..=128).contains(&draft.request_id.len())
             || !draft.request_id.bytes().all(|byte| byte.is_ascii_graphic())
             || draft.safe_repeat_reason.trim().is_empty()
-            || draft.safe_repeat_reason.len() > 2048
             || draft.safe_repeat_reason.contains('\0')
         {
             return Err(StoreError::InvalidInput);

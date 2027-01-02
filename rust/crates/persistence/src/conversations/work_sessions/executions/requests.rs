@@ -264,7 +264,6 @@ impl Store {
                     return Err(StoreError::Conflict);
                 }
             } else if original.answer.is_none() && (worker.state != "RUNNING"
-                || worker.lease_until <= database_now
                 || worker.stop_requested_at.is_some() || original.closed
                 || original.deadline_at.is_some_and(|deadline| deadline <= database_now))
             {
@@ -391,7 +390,7 @@ impl Store {
                  FROM work_session_requests r JOIN work_session_executions e ON e.id=r.generation_id
                  JOIN work_sessions s ON s.id=e.session_id
                  JOIN work_session_assignments a ON a.id=s.assignment_id
-                 WHERE a.agent_id=? AND e.state='RUNNING' AND e.stop_requested_at IS NULL AND e.lease_until>?
+                 WHERE a.agent_id=? AND e.state='RUNNING' AND e.stop_requested_at IS NULL
                     AND NOT r.closed AND r.answer IS NULL AND (r.deadline_at IS NULL OR r.deadline_at>?)
                     AND (? IS NULL OR e.session_id=?)
                     AND (? IS NULL OR r.notification_id=?)
@@ -399,7 +398,6 @@ impl Store {
                  ORDER BY e.id,r.responder_token LIMIT 17",
             ))
             .bind::<IdentitySql, _>(agent)
-            .bind::<BigInt, _>(db_now)
             .bind::<BigInt, _>(db_now)
             .bind::<Nullable<IdentitySql>, _>(session)
             .bind::<Nullable<IdentitySql>, _>(session)

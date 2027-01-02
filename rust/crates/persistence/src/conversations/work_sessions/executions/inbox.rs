@@ -53,7 +53,7 @@ impl Store {
     ) -> Result<String, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
         let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
-        if report.body.as_str().len() > 16 * 1024 {
+        if report.body.as_str().len() > WORK_SESSION_WIRE_CONTENT_BYTES {
             return Err(StoreError::InvalidInput);
         }
         operation!(self, notify_after events, |connection, dialect| {

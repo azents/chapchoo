@@ -39,6 +39,7 @@ export interface AgentsProps extends AgentsInput {
   authenticationControl: ReactNode;
   integrationControl?: ReactNode;
   systemPromptControl?: ReactNode;
+  workSessionLimitControl?: ReactNode;
   access: "authorized" | "signedOut" | "unavailable";
   copy: ComputerCopy;
   profileCopy: CreationCopy;

@@ -15,9 +15,10 @@ a Codex App Server. The main runtime has a separate connection and root.
 
 Open a session from its Task detail on Web, macOS or iOS. Its dedicated
 transcript uses stable server ordinals for assignment, owner and Agent
-instructions and normalized native display records. The owner can read
-earlier events and expand large fields in chunks. Reconnected clients fill any
-gap before adding the newest events. Task and session IDs stay
+instructions and normalized native display records. Scrolling upward loads
+earlier events. Pages are bounded by event count and present complete message
+bodies. Reconnected clients fill any gap before adding the newest events.
+Web retains the selected session in the URL. Task and session IDs stay
 scoped to the same Agent and owner on reads, input, stops and answers.
 
 A direct owner instruction targets one worker, takes priority over instructions
@@ -31,32 +32,38 @@ The worker reports progress or outcomes through its session-scoped tool.
 Reports and notices of direct owner instructions enter the main Agent's
 internal inbox. It reads them at an eligible turn boundary, giving pending
 owner input precedence. The routine Task review provides a fallback check for
-missing reports. The Task detail can show recent coordination event summaries, including the
-session and event time. The private report body stays in the inbox. Worker content is
+missing reports. Task detail pages through sessions and coordination summaries.
+Coordination shows the source, session and event time. The private report body
+stays in the inbox. Worker content is
 visible in its session. The main Agent can publish a separate reply in Chat.
 
 A live worker request retains its original responder, occurrence and generation.
-It uses the same typed permission or form UI with the assignment title. A
-permission can use the existing notification routes under its original deadline.
+The main conversation presents the same typed permission or form UI with the
+assignment title. Permission requests use the existing notification routes
+and their original 180-second deadline. The start reservation does not change
+the approval lifetime.
 The notification reference selects the scoped request. Worker transcript
 content and internal reports do not create unread counts or notifications.
 
 ## Admission and stop
 
 The maximum active work sessions defaults to five per Agent and can be
-overridden or reset. A running session, unresolved generation or reservation
+overridden or reset in Agent Details. A running session, unresolved generation or reservation
 occupies one slot. Older eligible work is considered first. Lowering the limit
 keeps existing occupants and delays new admission. A confirmed failure can use
 one safe recovery authorized by the main Agent. A verified worker result and
-successful native finish restore that allowance.
+successful native finish restore that allowance. When recovery is exhausted,
+the main Agent receives a private escalation requesting a Chat explanation
+and a concrete next step.
 
 A Connector retains an unstarted launch until it can close its admission.
 Confirmed worker or execution retirement releases its slot and retains any
 unknown delivery evidence. The main Agent receives a private interruption
 report when the exit was unexpected.
 
-Main Chat Stop targets the observed main turn. A session Stop targets the
-selected worker or its queued start. All-work Stop records the worker fence
+Main Chat Stop targets the observed main turn. The session composer Stop
+targets the selected worker or its queued start. Stop All Work is available
+in Agent Activity and records the worker fence
 and the exact current main stop before dispatch, including previously queued
 worker starts. Replay of the stop cannot cancel a later independent
 assignment. Request admission and delivery recheck native source and stop

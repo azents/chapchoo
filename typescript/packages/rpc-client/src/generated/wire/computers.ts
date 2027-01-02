@@ -265,6 +265,14 @@ export interface WorkSessionRow {
   awaitingApproval: boolean;
   canStop: boolean;
   canInstruct: boolean;
+  queueReason?: string | undefined;
+}
+
+export interface WorkSessionListRequest {
+  agentId: string;
+  taskId: string;
+  sessionsBefore?: string | undefined;
+  coordinationBefore?: string | undefined;
 }
 
 export interface WorkSessionList {
@@ -272,6 +280,9 @@ export interface WorkSessionList {
   limit: number;
   isDefaultLimit: boolean;
   coordination: WorkSessionCoordinationEvent[];
+  nextSessionsBefore?: string | undefined;
+  nextCoordinationBefore?: string | undefined;
+  sessionCount: number;
 }
 
 export interface WorkSessionCoordinationEvent {
@@ -1791,6 +1802,7 @@ function createBaseWorkSessionRow(): WorkSessionRow {
     awaitingApproval: false,
     canStop: false,
     canInstruct: false,
+    queueReason: undefined,
   };
 }
 
@@ -1819,6 +1831,9 @@ export const WorkSessionRow: MessageFns<WorkSessionRow> = {
     }
     if (message.canInstruct !== false) {
       writer.uint32(64).bool(message.canInstruct);
+    }
+    if (message.queueReason !== undefined) {
+      writer.uint32(74).string(message.queueReason);
     }
     return writer;
   },
@@ -1900,6 +1915,14 @@ export const WorkSessionRow: MessageFns<WorkSessionRow> = {
             message.canInstruct = reader.bool();
             continue;
           }
+          case 9: {
+            if (tag !== 74) {
+              break;
+            }
+
+            message.queueReason = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -1925,12 +1948,112 @@ export const WorkSessionRow: MessageFns<WorkSessionRow> = {
     message.awaitingApproval = object.awaitingApproval ?? false;
     message.canStop = object.canStop ?? false;
     message.canInstruct = object.canInstruct ?? false;
+    message.queueReason = object.queueReason ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionListRequest(): WorkSessionListRequest {
+  return { agentId: "", taskId: "", sessionsBefore: undefined, coordinationBefore: undefined };
+}
+
+export const WorkSessionListRequest: MessageFns<WorkSessionListRequest> = {
+  encode(message: WorkSessionListRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(18).string(message.taskId);
+    }
+    if (message.sessionsBefore !== undefined) {
+      writer.uint32(26).string(message.sessionsBefore);
+    }
+    if (message.coordinationBefore !== undefined) {
+      writer.uint32(34).string(message.coordinationBefore);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionListRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionListRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.taskId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.sessionsBefore = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.coordinationBefore = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionListRequest>, I>>(base?: I): WorkSessionListRequest {
+    return WorkSessionListRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionListRequest>, I>>(object: I): WorkSessionListRequest {
+    const message = createBaseWorkSessionListRequest();
+    message.agentId = object.agentId ?? "";
+    message.taskId = object.taskId ?? "";
+    message.sessionsBefore = object.sessionsBefore ?? undefined;
+    message.coordinationBefore = object.coordinationBefore ?? undefined;
     return message;
   },
 };
 
 function createBaseWorkSessionList(): WorkSessionList {
-  return { sessions: [], limit: 0, isDefaultLimit: false, coordination: [] };
+  return {
+    sessions: [],
+    limit: 0,
+    isDefaultLimit: false,
+    coordination: [],
+    nextSessionsBefore: undefined,
+    nextCoordinationBefore: undefined,
+    sessionCount: 0,
+  };
 }
 
 export const WorkSessionList: MessageFns<WorkSessionList> = {
@@ -1946,6 +2069,15 @@ export const WorkSessionList: MessageFns<WorkSessionList> = {
     }
     for (const v of message.coordination) {
       WorkSessionCoordinationEvent.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.nextSessionsBefore !== undefined) {
+      writer.uint32(42).string(message.nextSessionsBefore);
+    }
+    if (message.nextCoordinationBefore !== undefined) {
+      writer.uint32(50).string(message.nextCoordinationBefore);
+    }
+    if (message.sessionCount !== 0) {
+      writer.uint32(56).uint32(message.sessionCount);
     }
     return writer;
   },
@@ -1995,6 +2127,30 @@ export const WorkSessionList: MessageFns<WorkSessionList> = {
             message.coordination.push(WorkSessionCoordinationEvent.decode(reader, reader.uint32()));
             continue;
           }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.nextSessionsBefore = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.nextCoordinationBefore = reader.string();
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.sessionCount = reader.uint32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2016,6 +2172,9 @@ export const WorkSessionList: MessageFns<WorkSessionList> = {
     message.limit = object.limit ?? 0;
     message.isDefaultLimit = object.isDefaultLimit ?? false;
     message.coordination = object.coordination?.map((e) => WorkSessionCoordinationEvent.fromPartial(e)) || [];
+    message.nextSessionsBefore = object.nextSessionsBefore ?? undefined;
+    message.nextCoordinationBefore = object.nextCoordinationBefore ?? undefined;
+    message.sessionCount = object.sessionCount ?? 0;
     return message;
   },
 };

@@ -1,7 +1,8 @@
 "use client";
 
-import { Alert, Button, Group, NumberInput, Stack } from "@mantine/core";
+import { Alert, Button, Group, NumberInput, Stack, Text } from "@mantine/core";
 import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import { useWorkSessionLimit } from "./containers/useWorkSessionLimit";
 import classes from "./WorkSessionView.module.css";
 
@@ -14,8 +15,21 @@ export function WorkSessionLimitView({
   valid,
   copy,
   save,
+  loadFailed,
+  reload,
 }: ReturnType<typeof useWorkSessionLimit>) {
-  if (!setting) return null;
+  if (!setting) {
+    return loadFailed ? (
+      <Stack gap="xs">
+        <Text fw={600}>{copy.limit}</Text>
+        <RetryNotice
+          message={copy.loadError}
+          retryLabel={copy.reload}
+          onRetry={reload}
+        />
+      </Stack>
+    ) : null;
+  }
   return (
     <details className={classes.tool}>
       <summary>{copy.limit}</summary>

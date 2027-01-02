@@ -28,38 +28,48 @@ export type WorkSessionViewCopy = {
   stopError: string;
   confirmStopAll: string;
   approval: string;
+  localMac: string;
+  agentComputer: string;
+  queue: Readonly<Record<string, string>>;
+  plan: string;
+  planState: Readonly<Record<string, string>>;
+  exitCode: string;
+  resumeInput: string;
+  terminalReason: Readonly<Record<string, string>>;
   state: Readonly<Record<string, string>>;
 };
 
 export type WorkSessionViewProps = {
   scope: WorkSessionOwnerScope;
-  session: WorkSessionRow;
   client: WorkSessionClient;
   copy: WorkSessionViewCopy;
   agent: { name: string; assetKey: string; basePath?: string };
   locale: string;
+  localMac?: boolean;
+  onUnsupported?: () => void;
   change: unknown;
 };
 
 export function useWorkSessionView({
   scope,
-  session,
   client,
   copy,
   change,
 }: WorkSessionViewProps) {
   const [items, setItems] = useState<WorkSessionTimelineItem[]>();
-  const [current, setCurrent] = useState(session);
+  const [current, setCurrent] = useState<WorkSessionRow>();
+  const [unsupported, setUnsupported] = useState(false);
   const [before, setBefore] = useState<bigint>();
   const history = useRef<WorkSessionTimelineItem[] | undefined>(undefined);
   const reads = useRef(Promise.resolve());
+  const refreshing = useRef(false);
+  const refreshRequested = useRef(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [readFailure, setReadFailure] = useState<{ cursor?: bigint }>();
   const [busy, setBusy] = useState(false);
-  const [confirmAll, setConfirmAll] = useState(false);
   const [resend, setResend] = useState<WorkSessionTimelineItem>();
   const resendRequests = useRef(new Map<string, string>());
-  const allRequest = useRef<string | undefined>(undefined);
   const pending = useRef<{ id: string; text: string } | undefined>(undefined);
   const active = useRef(true);
   const load = useCallback(
@@ -71,6 +81,15 @@ export function useWorkSessionView({
           before: cursor,
           limit: 24,
         });
+        if (
+          cursor == null &&
+          !response.session &&
+          !response.items.length &&
+          response.nextBefore == null
+        ) {
+          if (active.current) setUnsupported(true);
+          return;
+        }
         const previous = history.current;
         const latest = cursor == null ? previous?.at(-1)?.ordinal : undefined;
         const byOrdinal = new Map(
@@ -125,6 +144,9 @@ export function useWorkSessionView({
         );
         history.current = merged;
         setItems(merged);
+        setReadFailure((failure) =>
+          failure?.cursor === cursor ? undefined : failure,
+        );
         if (cursor != null || previous == null) setBefore(response.nextBefore);
       });
       reads.current = read.catch(() => undefined);
@@ -132,6 +154,21 @@ export function useWorkSessionView({
     },
     [client, scope],
   );
+  const refresh = useCallback(async () => {
+    refreshRequested.current = true;
+    if (refreshing.current) return;
+    refreshing.current = true;
+    try {
+      while (active.current && refreshRequested.current) {
+        refreshRequested.current = false;
+        await load().catch(() => {
+          if (active.current) setReadFailure({});
+        });
+      }
+    } finally {
+      refreshing.current = false;
+    }
+  }, [load]);
   useEffect(() => {
     active.current = true;
     return () => {
@@ -139,10 +176,8 @@ export function useWorkSessionView({
     };
   }, []);
   useEffect(() => {
-    void load().catch(() => {
-      if (active.current) setError(copy.loadError);
-    });
-  }, [load, change, copy.loadError]);
+    void refresh();
+  }, [refresh, change]);
 
   async function send() {
     const text = message.trim();
@@ -159,7 +194,7 @@ export function useWorkSessionView({
       if (!active.current) return;
       pending.current = undefined;
       setMessage((previous) => (previous.trim() === text ? "" : previous));
-      await load();
+      void refresh();
     } catch {
       if (active.current) setError(copy.sendError);
     } finally {
@@ -167,24 +202,13 @@ export function useWorkSessionView({
     }
   }
 
-  async function stop(all: boolean) {
-    if (busy) return;
+  async function stop() {
+    if (busy || !current?.canStop) return;
     setError("");
     setBusy(true);
     try {
-      if (all) {
-        if (!scope.task) return;
-        allRequest.current ??= crypto.randomUUID();
-        await client.stopAll({
-          agentId: scope.task.agentId,
-          requestId: allRequest.current,
-        });
-        allRequest.current = undefined;
-        setConfirmAll(false);
-      } else {
-        await client.stop({ scope, generation: current.generation });
-      }
-      await load();
+      await client.stop({ scope, generation: current.generation });
+      void refresh();
     } catch {
       if (active.current) setError(copy.stopError);
     } finally {
@@ -217,7 +241,7 @@ export function useWorkSessionView({
       );
       setItems(history.current);
       setResend(undefined);
-      await load();
+      void refresh();
     } catch {
       if (active.current) setError(copy.sendError);
     } finally {
@@ -226,13 +250,13 @@ export function useWorkSessionView({
   }
 
   function reload(cursor?: bigint) {
-    void load(cursor)
-      .then(() => {
-        if (active.current) setError("");
-      })
-      .catch(() => {
-        if (active.current) setError(copy.loadError);
-      });
+    if (cursor == null) {
+      void refresh();
+      return;
+    }
+    void load(cursor).catch(() => {
+      if (active.current) setReadFailure({ cursor });
+    });
   }
 
   function confirmResend(item: WorkSessionTimelineItem) {
@@ -244,14 +268,14 @@ export function useWorkSessionView({
     copy,
     items,
     current,
+    unsupported,
     before,
     message,
     error,
+    readFailure,
     busy,
-    confirmAll,
     resend,
     setMessage,
-    setConfirmAll,
     setResend,
     reload,
     confirmResend,

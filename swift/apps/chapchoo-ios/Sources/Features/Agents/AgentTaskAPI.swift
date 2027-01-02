@@ -54,7 +54,7 @@ extension ActiveClient {
   }
 
   func listWorkSessions(
-    _ request: Chapchoo_Computers_AgentTaskRequest
+    _ request: Chapchoo_Computers_WorkSessionListRequest
   ) async throws -> Chapchoo_Computers_WorkSessionList {
     try await connection.call(credential) { rpc, headers in
       if self.isMac {
@@ -179,13 +179,18 @@ extension ActiveClient {
   func workSessionApprovals(
     _ request: Chapchoo_Computers_WorkSessionApprovalQuery
   ) async throws -> Chapchoo_Computers_WorkSessionLiveApprovals {
-    try await connection.call(credential) { rpc, headers in
-      if self.isMac {
-        return try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).workSessionApprovals(
+    do {
+      return try await connection.call(credential) { rpc, headers in
+        if self.isMac {
+          return try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc)
+            .workSessionApprovals(
+              request, metadata: headers, options: VerifiedConnection.deadline)
+        }
+        return try await Chapchoo_Computers_Agents.Client(wrapping: rpc).workSessionApprovals(
           request, metadata: headers, options: VerifiedConnection.deadline)
       }
-      return try await Chapchoo_Computers_Agents.Client(wrapping: rpc).workSessionApprovals(
-        request, metadata: headers, options: VerifiedConnection.deadline)
+    } catch let failure as RPCError where failure.code == .unimplemented {
+      return Chapchoo_Computers_WorkSessionLiveApprovals()
     }
   }
 

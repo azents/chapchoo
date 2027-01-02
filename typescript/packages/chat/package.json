@@ -6,6 +6,7 @@
   "exports": {
     "./agentTaskClient": "./src/agentTaskClient.ts",
     "./AgentTasks": "./src/AgentTasks.tsx",
+    "./WorkSessionLimit": "./src/WorkSessionLimit.tsx",
     "./GitHubTools": "./src/GitHubTools.tsx",
     "./changes": "./src/changes.tsx",
     "./ChatPresence": "./src/ChatPresence.tsx",

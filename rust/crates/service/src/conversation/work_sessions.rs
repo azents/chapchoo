@@ -14,8 +14,13 @@ impl ConversationService {
         &self,
         route: WorkSessionRoute<'_>,
         task: &str,
+        before: Option<&str>,
+        limit: i64,
     ) -> Result<Vec<chapchoo_persistence::WorkSessionOverview>, ServiceError> {
-        Ok(self.store.inspect_agent_work_sessions(route, task).await?)
+        Ok(self
+            .store
+            .inspect_agent_work_sessions(route, task, before, limit)
+            .await?)
     }
 
     pub async fn queue_work_session_recovery(
@@ -330,7 +335,7 @@ fn work_session_display(
         #[serde(borrow)]
         item: Option<Item<'a>>,
     }
-    #[derive(Deserialize)]
+    #[derive(Clone, Copy, Deserialize)]
     struct Item<'a> {
         #[serde(rename = "type")]
         kind: &'a str,
@@ -341,7 +346,7 @@ fn work_session_display(
         return Err(NativeNormalizationError::WrongSession);
     }
     let display = match frame.method {
-        "item/agentMessage/delta" => true,
+        "item/agentMessage/delta" | "turn/plan/updated" => true,
         "item/started" | "item/completed" => frame.params.item.is_some_and(|item| {
             matches!(
                 item.kind,
@@ -354,9 +359,16 @@ fn work_session_display(
         return Ok(Vec::new());
     }
     let normalized = normalize_captured_event(snapshot, position, native, raw)?;
+    let text_plan = frame.params.item.is_some_and(|item| item.kind == "plan");
     Ok(normalized
         .records
         .into_iter()
+        .map(|mut record| {
+            if text_plan && record.kind == ConversationRecordKind::Notice {
+                record.kind = ConversationRecordKind::Plan;
+            }
+            record
+        })
         .filter(|record| {
             matches!(
                 record.kind,
@@ -399,6 +411,17 @@ mod tests {
             work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes())?;
         assert_eq!(projected.len(), 1);
         assert_eq!(projected[0].kind, ConversationRecordKind::Tool);
+        let plan = serde_json::json!({
+            "method":"turn/plan/updated","params":{
+                "threadId":"work-thread","turnId":"turn",
+                "plan":[{"step":"Review fixture","status":"completed"},
+                        {"step":"Check output","status":"inProgress"}]
+            }
+        });
+        let plan =
+            work_session_display(&snapshot, &thread, &position, plan.to_string().as_bytes())?;
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].kind, ConversationRecordKind::Plan);
         event["params"]["threadId"] = "sibling".into();
         assert!(matches!(
             work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes()),

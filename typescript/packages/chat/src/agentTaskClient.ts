@@ -23,7 +23,7 @@ export type TaskTransport = (
 ) => Promise<Uint8Array>;
 
 export interface WorkSessionClient {
-  list(input: wire.AgentTaskRequest): Promise<wire.WorkSessionList>;
+  list(input: wire.WorkSessionListRequest): Promise<wire.WorkSessionList>;
   history(
     input: wire.WorkSessionTimelineRequest,
   ): Promise<wire.WorkSessionTimeline>;
@@ -96,7 +96,7 @@ function workSessionClient(transport: TaskTransport): WorkSessionClient {
       return wire.WorkSessionList.decode(
         await transport(
           "work_list",
-          wire.AgentTaskRequest.encode(input).finish(),
+          wire.WorkSessionListRequest.encode(input).finish(),
         ),
       );
     },
@@ -186,7 +186,9 @@ export interface AgentTaskSnapshot {
   activity: wire.AgentTaskActivity;
 }
 
-export function agentTaskClient(transport: TaskTransport): AgentTaskClient {
+export function agentTaskClient(
+  transport: TaskTransport,
+): AgentTaskClient & { work: WorkSessionClient } {
   return {
     work: workSessionClient(transport),
     async list(input) {

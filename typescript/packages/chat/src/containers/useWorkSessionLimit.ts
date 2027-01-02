@@ -18,22 +18,27 @@ export function useWorkSessionLimit({
   const [value, setValue] = useState<number | string>("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
   const copy = workSessionCopy(locale);
 
   useEffect(() => {
     let active = true;
+    setLoadFailed(false);
     void client
       .getLimit({ agentId })
       .then((current) => {
         if (!active) return;
-        setSetting(current);
+        setSetting(current.limit > 0 ? current : undefined);
         setValue(current.limit);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setLoadFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [agentId, client]);
+  }, [agentId, client, revision]);
 
   async function save(limit?: number) {
     setFailed(false);
@@ -54,5 +59,16 @@ export function useWorkSessionLimit({
     value > 0 &&
     value <= 0xffffffff;
 
-  return { setting, value, setValue, saving, failed, valid, copy, save };
+  return {
+    setting,
+    value,
+    setValue,
+    saving,
+    failed,
+    valid,
+    copy,
+    save,
+    loadFailed,
+    reload: () => setRevision((version) => version + 1),
+  };
 }

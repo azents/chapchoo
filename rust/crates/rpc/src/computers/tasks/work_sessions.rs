@@ -7,6 +7,8 @@ use chapchoo_service::{
     WorkTimelineRead,
 };
 
+const WORK_LIST_PAGE: usize = 24;
+
 fn scope(value: &wire::AgentTaskRequest) -> TaskOwnerScope<'_> {
     TaskOwnerScope {
         agent_id: &value.agent_id,
@@ -32,19 +34,30 @@ fn row(value: WorkSessionOverview) -> wire::WorkSessionRow {
         awaiting_approval: value.awaiting_approval,
         can_stop: value.can_stop,
         can_instruct: value.can_instruct,
+        queue_reason: value.queue_reason,
     }
 }
 
 impl TaskClient<'_> {
     pub async fn list_work_sessions(
         &self,
-        request: Request<wire::AgentTaskRequest>,
+        request: Request<wire::WorkSessionListRequest>,
     ) -> Result<Response<wire::WorkSessionList>, Status> {
         let value = request.into_inner();
-        let task = scope(&value);
-        let sessions = self
+        let task = TaskOwnerScope {
+            agent_id: &value.agent_id,
+            task_id: &value.task_id,
+        };
+        let fetch_limit = WORK_LIST_PAGE as i64 + 1;
+        let (mut sessions, session_count) = self
             .service
-            .list_owner_work_sessions(self.actor, &task, AcceptanceTime::System)
+            .list_owner_work_sessions(
+                self.actor,
+                &task,
+                value.sessions_before.as_deref(),
+                fetch_limit,
+                AcceptanceTime::System,
+            )
             .await
             .map_err(status)?;
         let (limit, is_default_limit) = self
@@ -52,15 +65,30 @@ impl TaskClient<'_> {
             .owner_work_limit(self.actor, task.agent_id, AcceptanceTime::System)
             .await
             .map_err(status)?;
-        let coordination = self
+        let mut coordination = self
             .service
-            .owner_work_coordination(self.actor, &task, AcceptanceTime::System)
+            .owner_work_coordination(
+                self.actor,
+                &task,
+                value.coordination_before.as_deref(),
+                fetch_limit,
+                AcceptanceTime::System,
+            )
             .await
             .map_err(status)?;
+        let next_sessions_before =
+            (sessions.len() > WORK_LIST_PAGE).then(|| sessions[WORK_LIST_PAGE - 1].id.clone());
+        sessions.truncate(WORK_LIST_PAGE);
+        let next_coordination_before = (coordination.len() > WORK_LIST_PAGE)
+            .then(|| coordination[WORK_LIST_PAGE - 1].event_id());
+        coordination.truncate(WORK_LIST_PAGE);
         Ok(Response::new(wire::WorkSessionList {
             sessions: sessions.into_iter().map(row).collect(),
             limit,
             is_default_limit,
+            next_sessions_before,
+            next_coordination_before,
+            session_count,
             coordination: coordination
                 .into_iter()
                 .map(|event| wire::WorkSessionCoordinationEvent {
@@ -100,14 +128,11 @@ impl TaskClient<'_> {
             .map_err(status)?;
         let current = self
             .service
-            .list_owner_work_sessions(self.actor, &read.task, AcceptanceTime::System)
+            .owner_work_session(self.actor, &read.task, read.session, AcceptanceTime::System)
             .await
-            .map_err(status)?
-            .into_iter()
-            .find(|item| item.id == target.session_id)
-            .map(row);
+            .map_err(status)?;
         Ok(Response::new(wire::WorkSessionTimeline {
-            session: current,
+            session: Some(row(current)),
             items: page
                 .items
                 .into_iter()

@@ -282,7 +282,7 @@ impl wire::agents_server::Agents for AgentsAdapter {
 
     async fn list_work_sessions(
         &self,
-        request: Request<wire::AgentTaskRequest>,
+        request: Request<wire::WorkSessionListRequest>,
     ) -> Result<Response<wire::WorkSessionList>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;

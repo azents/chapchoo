@@ -1468,6 +1468,14 @@ test("opens a task report while the transcript is idle", async ({
       json: { operation: string; payload: number[] };
     };
     switch (payload.json.operation) {
+      case "work_get_limit":
+        return taskResponse(
+          route,
+          tasks.WorkSessionLimitStatus.encode({
+            limit: 5,
+            isDefaultLimit: true,
+          }).finish(),
+        );
       case "work_approvals":
         return taskResponse(
           route,
@@ -1475,14 +1483,38 @@ test("opens a task report while the transcript is idle", async ({
             tasks.WorkSessionLiveApprovals.create(),
           ).finish(),
         );
-      case "work_list":
+      case "work_list": {
         if (!listFailed) {
           listFailed = true;
           return route.fulfill({ status: 503, body: "Fixture offline" });
         }
-        expect(
-          tasks.AgentTaskRequest.decode(Uint8Array.from(payload.json.payload)),
-        ).toMatchObject({ agentId: "agent", taskId: "cover-task" });
+        const request = tasks.WorkSessionListRequest.decode(
+          Uint8Array.from(payload.json.payload),
+        );
+        expect(request).toMatchObject({
+          agentId: "agent",
+          taskId: "cover-task",
+        });
+        if (request.sessionsBefore) {
+          expect(request.sessionsBefore).toBe("cover-comparison");
+          return taskResponse(
+            route,
+            tasks.WorkSessionList.encode(
+              tasks.WorkSessionList.fromPartial({
+                sessions: [
+                  {
+                    sessionId: "cover-initial",
+                    title: "Inspect the original cover",
+                    state: "FINISHED",
+                  },
+                ],
+                limit: 5,
+                isDefaultLimit: true,
+                sessionCount: 3,
+              }),
+            ).finish(),
+          );
+        }
         return taskResponse(
           route,
           tasks.WorkSessionList.encode({
@@ -1498,8 +1530,11 @@ test("opens a task report while the transcript is idle", async ({
             limit: 5,
             isDefaultLimit: true,
             coordination: [],
+            sessionCount: 3,
+            nextSessionsBefore: "cover-comparison",
           }).finish(),
         );
+      }
       case "work_history": {
         const request = tasks.WorkSessionTimelineRequest.decode(
           Uint8Array.from(payload.json.payload),
@@ -1666,11 +1701,18 @@ test("opens a task report while the transcript is idle", async ({
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Keep typing");
   await page.getByRole("button", { name: /^Activity: / }).click();
+  await expect(
+    page.getByRole("button", { name: "Stop all work" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Revise cover" }).click();
   await expect(
     page.getByText("Could not load the work session."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "More sessions" }).click();
+  await expect(
+    page.getByRole("button", { name: /Inspect the original cover/ }),
+  ).toBeVisible();
   const session = page.getByRole("button", { name: /Check the cover copy/ });
   await expect(session.locator("[class*=harnessMark]")).toHaveCSS(
     "width",
@@ -1702,7 +1744,7 @@ test("opens a task report while the transcript is idle", async ({
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    page.getByRole("button", { name: "Work session actions" }),
+    page.getByRole("button", { name: "Stop session" }),
   ).toBeVisible();
   await expect(reply).toContainText("I checked the cover copy.");
   await testInfo.attach("work-session-narrow-web", {
@@ -1710,14 +1752,7 @@ test("opens a task report while the transcript is idle", async ({
     contentType: "image/png",
   });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByRole("button", { name: "Work session actions" }).click();
-  await expect(
-    page.getByRole("menuitem", { name: "Stop session" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("menuitem", { name: "Stop all work" }),
-  ).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/workSession=cover-worker/);
   instructionSettled = true;
   await notifyChatChange(page);
   await expect(

@@ -356,7 +356,7 @@ WHERE d.id=? AND d.claim_id=? AND d.registration_id=? AND d.generation=?
     OR (
       wa.agent_id=a.id AND NOT work.closed AND work.answer IS NULL
       AND work.request_kind='PERMISSION' AND work.deadline_at>?
-      AND worker.state='RUNNING' AND worker.stop_requested_at IS NULL AND worker.lease_until>?
+      AND worker.state='RUNNING' AND worker.stop_requested_at IS NULL
       AND EXISTS (
         SELECT 1 FROM current_connector_executions ce
         WHERE ce.computer_id=co.id AND ce.execution_id=worker.execution_id
@@ -675,7 +675,6 @@ impl Store {
                 .bind::<IdentitySql, _>(claim.claim_id)
                 .bind::<IdentitySql, _>(claim.registration_id)
                 .bind::<BigInt, _>(claim.generation)
-                .bind::<BigInt, _>(now)
                 .bind::<BigInt, _>(now)
                 .bind::<BigInt, _>(now)
                 .bind::<BigInt, _>(now)

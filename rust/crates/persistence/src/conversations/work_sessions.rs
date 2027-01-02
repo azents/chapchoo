@@ -129,23 +129,28 @@ pub use executions::{
     WorkTimelineField, WorkTimelineItem, WorkTimelinePage, WorkTimelineRead,
 };
 
+// Preserve room for the scoped identifiers and metadata in the 64 KiB RPC envelope.
+const WORK_SESSION_WIRE_CONTENT_BYTES: usize = 56 * 1024;
+
 fn validate_assignment(
     request_id: &str,
     assignment: &WorkSessionAssignment<'_>,
 ) -> Result<(), StoreError> {
+    let content = [
+        Some(assignment.goal),
+        assignment.handover,
+        assignment.requested_directory,
+    ];
     if !(1..=128).contains(&request_id.len())
         || !request_id.bytes().all(|byte| byte.is_ascii_graphic())
         || !super::tasks::valid_display_line(assignment.title)
         || assignment.goal.trim().is_empty()
-        || [
-            (Some(assignment.goal), 16 * 1024),
-            (assignment.handover, 16 * 1024),
-            (assignment.requested_directory, 4096),
-        ]
-        .into_iter()
-        .any(|(value, limit)| {
-            value.is_some_and(|value| value.len() > limit || value.contains('\0'))
-        })
+        || content
+            .into_iter()
+            .flatten()
+            .any(|value| value.contains('\0'))
+        || content.into_iter().flatten().map(str::len).sum::<usize>()
+            > WORK_SESSION_WIRE_CONTENT_BYTES
         || assignment
             .requested_directory
             .is_some_and(|value| value.trim().is_empty())

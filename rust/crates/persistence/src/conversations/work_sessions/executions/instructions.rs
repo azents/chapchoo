@@ -78,7 +78,7 @@ impl Store {
     ) -> Result<String, StoreError> {
         if !(1..=128).contains(&draft.request_id.len())
             || !draft.request_id.bytes().all(|byte| byte.is_ascii_graphic())
-            || draft.text.as_str().len() > 16 * 1024
+            || draft.text.as_str().len() > WORK_SESSION_WIRE_CONTENT_BYTES
         {
             return Err(StoreError::InvalidInput);
         }

@@ -176,7 +176,6 @@ struct AgentTasksView: View {
     }
     ForEach(current.prefix(preview ? 2 : current.count), id: \.taskID) { task in row(task) }
     if !preview {
-      WorkSessionLimitForm(active: model.active, agentID: model.agent.id)
       if pastCount > 0 {
         Button {
           completed.toggle()

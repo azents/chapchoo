@@ -25,6 +25,7 @@ pub(super) struct Delegation {
 #[serde(deny_unknown_fields)]
 pub(super) struct Inspection {
     task_id: String,
+    before: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,10 +102,22 @@ impl Tool {
                 )
             }
             Self::Inspect(v) => {
-                let sessions = conversation
-                    .inspect_work_sessions(route, &v.task_id)
+                const PAGE_SIZE: usize = 24;
+                let mut sessions = conversation
+                    .inspect_work_sessions(
+                        route,
+                        &v.task_id,
+                        v.before.as_deref(),
+                        PAGE_SIZE as i64 + 1,
+                    )
                     .await?;
-                ("Work sessions retrieved.", json!({"sessions":sessions}))
+                let next_before =
+                    (sessions.len() > PAGE_SIZE).then(|| sessions[PAGE_SIZE - 1].id.clone());
+                sessions.truncate(PAGE_SIZE);
+                (
+                    "Work sessions retrieved.",
+                    json!({"sessions":sessions,"next_before":next_before}),
+                )
             }
             Self::Instruct(v) => {
                 let text = ConversationText::parse(v.text.clone())
@@ -173,8 +186,8 @@ pub(super) fn definitions() -> [Value; 4] {
         ),
         define(
             INSPECT_WORK_TOOL,
-            "Read the existing work sessions and current execution state for a Task.",
-            json!({"task_id":text()}),
+            "Read existing work sessions and execution state for a Task. Pass the returned next_before value as before to read older sessions.",
+            json!({"task_id":text(),"before":text()}),
             &["task_id"],
         ),
         define(

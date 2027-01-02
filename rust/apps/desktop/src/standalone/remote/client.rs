@@ -124,7 +124,7 @@ impl LocalAgents for Client {
 
     async fn list_work_sessions(
         &self,
-        request: Request<wire::AgentTaskRequest>,
+        request: Request<wire::WorkSessionListRequest>,
     ) -> Result<Response<wire::WorkSessionList>, Status> {
         chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
             .list_work_sessions(request)

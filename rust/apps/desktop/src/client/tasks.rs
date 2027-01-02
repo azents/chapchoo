@@ -66,7 +66,7 @@ macro_rules! dispatch {
             ),
             WorkList => $call!(
                 list_work_sessions,
-                wire::AgentTaskRequest,
+                wire::WorkSessionListRequest,
                 request,
                 $scope.agent(&request.agent_id)
             ),
@@ -161,9 +161,25 @@ pub(crate) async fn desktop_task_call(
             if !$check {
                 return Err(Error::InvalidInput);
             }
-            let reply =
-                grpc(AgentsClient::new(channel).$method(authorized(&credential, $request)?))
-                    .await?;
+            let request = authorized(&credential, $request)?;
+            let reply = grpc(async {
+                match AgentsClient::new(channel).$method(request).await {
+                    Err(error)
+                        if error.code() == tonic::Code::Unimplemented
+                            && matches!(
+                                operation,
+                                TaskOperation::WorkList
+                                    | TaskOperation::WorkHistory
+                                    | TaskOperation::WorkGetLimit
+                                    | TaskOperation::WorkApprovals
+                            ) =>
+                    {
+                        Ok(tonic::Response::new(Default::default()))
+                    }
+                    result => result,
+                }
+            })
+            .await?;
             Ok(reply.into_inner().encode_to_vec())
         }};
     }

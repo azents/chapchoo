@@ -241,6 +241,7 @@ export function Agents(props: AgentsProps): ReactElement {
           <>
             <AgentProfile {...props} agent={data.agent} />
             {props.systemPromptControl}
+            {props.workSessionLimitControl}
             {props.authenticationControl}
             {props.integrationControl}
             {data.agent.computer.phase === "starting" &&

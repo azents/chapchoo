@@ -127,6 +127,10 @@ export function rpcFailure(source: unknown): RpcFailure {
   return new RpcFailure(status.INTERNAL, null, source);
 }
 
+export function rpcUnimplemented(source: unknown): boolean {
+  return rpcFailure(source).code === status.UNIMPLEMENTED;
+}
+
 export function invalidSession(): RpcFailure {
   return new RpcFailure(
     status.UNAUTHENTICATED,

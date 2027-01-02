@@ -12,6 +12,7 @@ async fn exercise_sessions(
     store: &Store,
     fixture: &Fixture,
     postgres_url: Option<&str>,
+    sqlite_path: Option<&std::path::Path>,
 ) -> Result<(), TestError> {
     let owner = fixture.owner.digest();
     let stranger = fixture.other.digest();
@@ -457,6 +458,22 @@ async fn exercise_sessions(
         WorkSessionLaunchAdmission::AlreadyAdmitted
     );
     let route = current;
+    const EXPIRE_LAUNCH_RESERVATION: &str =
+        "UPDATE work_session_executions SET lease_until=0 WHERE state='RUNNING'";
+    if let Some(url) = postgres_url {
+        let mut connection =
+            <AsyncPgConnection as diesel_async::AsyncConnection>::establish(url).await?;
+        diesel_async::RunQueryDsl::execute(
+            diesel::sql_query(EXPIRE_LAUNCH_RESERVATION),
+            &mut connection,
+        )
+        .await?;
+    }
+    if let Some(path) = sqlite_path {
+        let mut connection =
+            diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+        diesel::sql_query(EXPIRE_LAUNCH_RESERVATION).execute(&mut connection)?;
+    }
     let registration = store
         .bind_notification_registration(
             chapchoo_persistence::NotificationConnection::Hosted(&owner),
@@ -698,7 +715,7 @@ async fn exercise_sessions(
     ));
 
     let coordination = store
-        .owner_work_coordination(&owner, &scope(), fixture.now)
+        .owner_work_coordination(&owner, &scope(), None, 24, fixture.now)
         .await?;
     assert!(
         coordination
@@ -707,7 +724,7 @@ async fn exercise_sessions(
     );
     assert!(matches!(
         store
-            .owner_work_coordination(&stranger, &scope(), fixture.now)
+            .owner_work_coordination(&stranger, &scope(), None, 24, fixture.now)
             .await,
         Err(StoreError::NotFound)
     ));
@@ -982,9 +999,21 @@ async fn exercise_sessions(
             .await?
             .is_none()
     );
-    let sessions = store
-        .list_owner_work_sessions(&owner, &scope(), fixture.now)
+    let (sessions, total) = store
+        .list_owner_work_sessions(&owner, &scope(), None, 40, fixture.now)
         .await?;
+    assert_eq!(usize::try_from(total)?, sessions.len());
+    let (older, _) = store
+        .list_owner_work_sessions(&owner, &scope(), Some(&sessions[0].id), 1, fixture.now)
+        .await?;
+    assert_eq!(older[0].id, sessions[1].id);
+    assert_eq!(
+        store
+            .owner_work_session(&owner, &scope(), &older[0].id, fixture.now)
+            .await?
+            .id,
+        older[0].id,
+    );
     assert!(
         sessions
             .iter()
@@ -1041,8 +1070,9 @@ async fn exercise_sessions(
     ));
     assert!(
         store
-            .list_owner_work_sessions(&owner, &scope(), fixture.now)
+            .list_owner_work_sessions(&owner, &scope(), None, 40, fixture.now)
             .await?
+            .0
             .iter()
             .any(|session| session.id == reserved.id && session.state == "INTERRUPTED")
     );
@@ -1124,7 +1154,7 @@ fn sqlite_work_session_authority() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     let fixture = runtime.block_on(fixture(&store))?;
-    runtime.block_on(exercise_sessions(&store, &fixture, None))?;
+    runtime.block_on(exercise_sessions(&store, &fixture, None, Some(&path)))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
     assert_eq!(late.state, "STOPPED");
@@ -1158,7 +1188,7 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
         let fixture = runtime.block_on(fixture(&store))?;
-        runtime.block_on(exercise_sessions(&store, &fixture, Some(&url)))?;
+        runtime.block_on(exercise_sessions(&store, &fixture, Some(&url), None))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
         assert_eq!(late.state, "STOPPED");

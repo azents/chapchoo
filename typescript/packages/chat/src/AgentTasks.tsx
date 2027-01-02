@@ -16,7 +16,6 @@ import classes from "./AgentTasks.module.css";
 import { LoadingFeedback, RetryNotice } from "@chapchoo/ui/Feedback";
 import { affects, useChanges } from "./changes";
 import { readTaskDocument } from "./agentTaskClient";
-import { WorkSessionLimit } from "./WorkSessionLimit";
 import { WorkSessionList } from "./WorkSessionList";
 import { WorkSessionView } from "./WorkSessionView";
 import { workSessionCopy } from "./workSessionCopy";
@@ -44,12 +43,18 @@ export type TaskChatFocus = {
 
 export type TaskRoute =
   | { page: "preview" | "list" }
-  | { page: "detail"; id: string; from: "preview" | "list" };
+  | {
+      page: "detail";
+      id: string;
+      from: "preview" | "list";
+      sessionId?: string;
+    };
 export interface TaskSheet {
   route: TaskRoute;
-  navigate: (route: TaskRoute) => void;
+  navigate: (route: TaskRoute, replace?: boolean) => void;
   client: AgentTaskClient;
   timeZone: string;
+  localMac?: boolean;
   update?: number;
   formatError?: (error: unknown) => string;
   openChat: (context?: TaskChatFocus) => void;
@@ -59,12 +64,14 @@ type WorkSessionAgent = { name: string; assetKey: string; basePath?: string };
 
 interface AgentTasksProps {
   workSessionAgent: WorkSessionAgent;
-  workSession?: WorkSessionRow;
+  workSessionId?: string;
   openWorkSession?: (session: WorkSessionRow) => void;
+  closeUnsupportedWorkSession?: () => void;
   agentId: string;
   client: AgentTaskClient;
   locale: string;
   timeZone: string;
+  localMac?: boolean;
   selected?: string;
   preview: boolean;
   showAll: () => void;
@@ -187,12 +194,8 @@ export function AgentTasks({
   agentId,
   locale,
   workSessionAgent,
-  workSession,
-  openWorkSession,
 }: {
   sheet: TaskSheet;
-  workSession?: WorkSessionRow;
-  openWorkSession?: (session: WorkSessionRow) => void;
   workSessionAgent: WorkSessionAgent;
   agentId: string;
   locale: string;
@@ -202,8 +205,15 @@ export function AgentTasks({
   const from = route.page === "detail" ? route.from : route.page;
   const props: AgentTasksProps = {
     ...rest,
-    workSession,
-    openWorkSession,
+    workSessionId: route.page === "detail" ? route.sessionId : undefined,
+    openWorkSession:
+      route.page === "detail"
+        ? (session) => navigate({ ...route, sessionId: session.sessionId })
+        : undefined,
+    closeUnsupportedWorkSession:
+      route.page === "detail"
+        ? () => navigate({ ...route, sessionId: undefined }, true)
+        : undefined,
     workSessionAgent,
     agentId,
     locale,
@@ -469,7 +479,6 @@ function useTaskScreen({
 
 function TaskScreen(props: AgentTasksProps): ReactElement {
   const task = useTaskScreen(props);
-  const session = props.workSession;
   const [revision, setRevision] = useState(0);
   const changes = useChanges();
   useEffect(
@@ -479,7 +488,7 @@ function TaskScreen(props: AgentTasksProps): ReactElement {
       }),
     [changes, props.agentId],
   );
-  const sessionId = session?.sessionId;
+  const sessionId = props.workSessionId;
   const scope = useMemo(
     () =>
       props.selected && sessionId
@@ -490,14 +499,15 @@ function TaskScreen(props: AgentTasksProps): ReactElement {
         : undefined,
     [props.selected, props.agentId, sessionId],
   );
-  if (session && scope && props.client.work) {
+  if (scope && props.client.work) {
     return (
       <WorkSessionView
         key={sessionId}
         scope={scope}
-        session={session}
         client={props.client.work}
         agent={props.workSessionAgent}
+        localMac={props.localMac}
+        onUnsupported={props.closeUnsupportedWorkSession}
         locale={props.locale}
         copy={workSessionCopy(props.locale)}
         change={revision}
@@ -659,14 +669,6 @@ function TaskPresentation({
             </button>
             {past && archived.map(row)}
           </>
-        )}
-        {!preview && workClient && (
-          <WorkSessionLimit
-            key={agentId}
-            agentId={agentId}
-            client={workClient}
-            locale={locale}
-          />
         )}
         {notice && <Alert role="alert">{notice.message}</Alert>}
         {!preview && page.nextCursor && (
