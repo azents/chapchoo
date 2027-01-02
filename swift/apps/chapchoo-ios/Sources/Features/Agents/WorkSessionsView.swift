@@ -146,6 +146,7 @@ private struct WorkSessionView: View {
         }
         if let nextBefore = state.nextBefore {
           Button("Earlier Work Session Events") { Task { await state.read(before: nextBefore) } }
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
             .disabled(state.reading)
         }
         ForEach(state.items, id: \.ordinal) { item in
@@ -540,6 +541,7 @@ struct WorkSessionEvent: View {
         }
         if !truncated.isEmpty {
           Button(failed ? "Try Again" : "Show Full Item", action: onExpand)
+            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
             .disabled(loading)
         }
       }
