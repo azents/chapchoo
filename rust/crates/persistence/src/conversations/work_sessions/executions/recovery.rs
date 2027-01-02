@@ -127,6 +127,7 @@ impl Store {
             .bind::<Text, _>(draft.safe_repeat_reason)
             .execute(connection)
             .await?;
+            timeline::project_assignment!(connection, dialect, replacement);
             Ok(replacement.to_dto(EntityKind::WorkSession))
         })
     }

@@ -372,7 +372,14 @@ export function ConversationQuestion({
   idPrefix = "question",
 }: {
   record: ConversationRecord;
-  controls: ConversationControls;
+  controls: Pick<
+    ConversationControls,
+    | "drafts"
+    | "answerErrors"
+    | "onQuestionOption"
+    | "onQuestionField"
+    | "onAnswer"
+  >;
   copy: ChatCopy;
   writable: boolean;
   idPrefix?: string;

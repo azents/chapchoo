@@ -176,6 +176,7 @@ struct AgentTasksView: View {
     }
     ForEach(current.prefix(preview ? 2 : current.count), id: \.taskID) { task in row(task) }
     if !preview {
+      WorkSessionLimitForm(active: model.active, agentID: model.agent.id)
       if pastCount > 0 {
         Button {
           completed.toggle()
@@ -295,7 +296,7 @@ private final class AgentTaskDetailModel {
     self.taskID = taskID
   }
 
-  private var task: Chapchoo_Computers_AgentTaskRequest {
+  var task: Chapchoo_Computers_AgentTaskRequest {
     var request = Chapchoo_Computers_AgentTaskRequest()
     request.agentID = agent.id
     request.taskID = taskID
@@ -490,6 +491,7 @@ private struct AgentTaskDetailView: View {
       if let document = model.document {
         MarkdownContent(source: document.text).frame(maxWidth: .infinity, alignment: .leading)
       }
+      WorkSessionLinks(active: model.active, task: model.task)
       schedules(activity.schedules)
       runs(task, activity: activity)
       if snapshot.detail.hasHandover_p {

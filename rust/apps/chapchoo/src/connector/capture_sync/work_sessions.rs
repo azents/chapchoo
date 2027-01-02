@@ -11,7 +11,7 @@ use reports::Reporter;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
-pub(in crate::connector) const PROTOCOL_VERSION: u32 = 0;
+pub(in crate::connector) const PROTOCOL_VERSION: u32 = 1;
 
 pub(super) struct WorkSessions {
     native: NativeHandle,

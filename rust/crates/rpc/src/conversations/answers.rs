@@ -42,7 +42,7 @@ pub(super) struct Identity {
     target: ConversationDeliveryTarget,
     responder: String,
 }
-fn decode(value: wire::TypedAnswer) -> Result<Answer, Status> {
+pub(crate) fn decode(value: wire::TypedAnswer) -> Result<Answer, Status> {
     Ok(match value.answer.ok_or_else(invalid)? {
         wire::typed_answer::Answer::PermissionOptionId(option_id) => {
             Answer::PermissionSelected { option_id }

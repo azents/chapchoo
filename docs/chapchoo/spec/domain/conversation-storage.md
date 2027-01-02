@@ -995,6 +995,9 @@ Source replacement is narrower and cannot erase saved supply or credentials.
 
 ## Connections
 
+- [Delegated work sessions](delegated-work-sessions.md) own separate worker
+  transcripts, scoped permission requests and the cross-session stop boundary.
+
 - [Private Agent authority](agent-ownership.md) — ownership, membership and terminal cleanup.
 - [Account storage](account-storage.md) — preserving preparation and root binding.
 - [Connector credentials](connector-credentials.md) — exact execution credentials and withdrawal.

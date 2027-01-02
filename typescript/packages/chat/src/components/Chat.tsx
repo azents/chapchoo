@@ -21,6 +21,7 @@ import {
   Text,
 } from "@mantine/core";
 import { useLayoutEffect, useRef } from "react";
+import { WorkSessionApprovals } from "../WorkSessionApprovals";
 import { AgentTasks, taskCopy } from "../AgentTasks";
 import { ChatPresence } from "../ChatPresence";
 import { OlderRecordsContainer } from "../containers/OlderRecordsContainer";
@@ -609,6 +610,15 @@ export function Chat(props: ChatProps): ReactElement {
                     assetKey: agent.profileImage.assetKey,
                   }}
                 />
+                {sheet?.client.work && (
+                  <WorkSessionApprovals
+                    key={agent.id}
+                    client={sheet.client.work}
+                    agentId={agent.id}
+                    locale={props.locale}
+                    notification={props.workApprovalNotification}
+                  />
+                )}
                 <ChatPresence key={`thinking:${motionSource}`}>
                   {props.thinking ? (
                     <ThinkingIndicator key="thinking" label={c.thinking} />

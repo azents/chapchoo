@@ -21,7 +21,7 @@ impl ConversationToolBackend {
         Self::catalog_definition_with_delegation(false)
     }
 
-    fn catalog_definition_with_delegation(delegate: bool) -> Result<Vec<u8>, ServiceError> {
+    pub fn catalog_definition_with_delegation(delegate: bool) -> Result<Vec<u8>, ServiceError> {
         let send = json!({
             "name":"send",
             "description":concat!(

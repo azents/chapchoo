@@ -144,6 +144,7 @@ export interface ChatProps {
   statusFeedback?: ReactNode;
   navigationOverlay?: ReactNode;
   taskSheet?: import("./AgentTasks").TaskSheet;
+  workApprovalNotification?: { id: string; handled: () => void };
   activityNotice?: ReactNode;
   activityControls?: ReactNode;
   nestedActivityOpen?: boolean;

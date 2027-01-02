@@ -1,5 +1,6 @@
 //! Owner-only conversation observations, saved supply and exact-work Stop.
 mod answers;
+pub(crate) use answers::decode as decode_typed_answer;
 mod input;
 mod messages;
 mod notification_delivery;
@@ -993,6 +994,40 @@ impl Conversations for ConversationServices {
         .map_err(status)?;
         Ok(Response::new(stop_receipt(receipt)))
     }
+    async fn stop_all_work(
+        &self,
+        request: Request<wire::OwnerAllStopRequest>,
+    ) -> Result<Response<wire::OptionalStopReceipt>, Status> {
+        self.admit()?;
+        let actor = self.caller(&request)?;
+        let value = request.into_inner();
+        let receipt = match actor {
+            Caller::Session(token) => {
+                self.stops
+                    .accept_all(
+                        token,
+                        value.agent_id,
+                        value.request_id,
+                        AcceptanceTime::System,
+                    )
+                    .await
+            }
+            Caller::Local(owner, _) => {
+                self.stops
+                    .accept_local_all(
+                        owner,
+                        value.agent_id,
+                        value.request_id,
+                        AcceptanceTime::System,
+                    )
+                    .await
+            }
+        }
+        .map_err(status)?;
+        Ok(Response::new(wire::OptionalStopReceipt {
+            receipt: receipt.map(stop_receipt),
+        }))
+    }
     async fn stop_result(
         &self,
         request: Request<wire::OwnerStopResultRequest>,
@@ -1015,4 +1050,22 @@ impl Conversations for ConversationServices {
             receipt: receipt.map(stop_receipt),
         }))
     }
+}
+
+/// Standalone Desktop uses the same owner admission without opening a loopback channel.
+pub async fn owners_stop_all_local(
+    stops: &ConversationStopService,
+    owner: &chapchoo_service::LocalOwner,
+    value: wire::OwnerAllStopRequest,
+) -> Result<(), Status> {
+    stops
+        .accept_local_all(
+            owner.clone(),
+            value.agent_id,
+            value.request_id,
+            AcceptanceTime::System,
+        )
+        .await
+        .map_err(status)?;
+    Ok(())
 }

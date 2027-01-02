@@ -19,6 +19,7 @@ import {
   type UntypedServiceImplementation,
 } from "@grpc/grpc-js";
 import { AgentSelection, AuthenticationList, Scope } from "./authentication.js";
+import { RequestKind, TypedAnswer } from "./conversations.js";
 import { Empty } from "./google/protobuf/empty.js";
 import { Timestamp } from "./google/protobuf/timestamp.js";
 
@@ -260,6 +261,116 @@ export interface AgentTaskDetail {
   hasWorkingDocument: boolean;
   hasHandover: boolean;
   observationUntilMs?: bigint | undefined;
+}
+
+export interface WorkSessionOwnerScope {
+  task: AgentTaskRequest | undefined;
+  sessionId: string;
+}
+
+export interface WorkSessionRow {
+  sessionId: string;
+  title: string;
+  state: string;
+  generation?: string | undefined;
+  replaces?: string | undefined;
+  awaitingApproval: boolean;
+  canStop: boolean;
+  canInstruct: boolean;
+}
+
+export interface WorkSessionList {
+  sessions: WorkSessionRow[];
+  limit: number;
+  isDefaultLimit: boolean;
+  coordination: WorkSessionCoordinationEvent[];
+}
+
+export interface WorkSessionCoordinationEvent {
+  eventId: string;
+  sessionTitle: string;
+  kind: string;
+  occurredAtMs: bigint;
+}
+
+export interface WorkSessionTimelineRequest {
+  scope: WorkSessionOwnerScope | undefined;
+  before?: bigint | undefined;
+  limit: number;
+}
+
+export interface WorkSessionTimeline {
+  session: WorkSessionRow | undefined;
+  items: WorkSessionTimelineItem[];
+  nextBefore?: bigint | undefined;
+}
+
+export interface WorkSessionTimelineItem {
+  ordinal: bigint;
+  kind: string;
+  instructionState?: string | undefined;
+  instructionText?: string | undefined;
+  fields: WorkSessionTimelineField[];
+}
+
+export interface WorkSessionTimelineField {
+  name: string;
+  body: Buffer;
+  totalBytes: bigint;
+}
+
+export interface WorkSessionTimelineMore {
+  scope: WorkSessionOwnerScope | undefined;
+  ordinal: bigint;
+  field: string;
+  offset: number;
+}
+
+export interface WorkSessionOwnerInstruction {
+  scope: WorkSessionOwnerScope | undefined;
+  requestId: string;
+  text: string;
+}
+
+export interface WorkSessionInstructionReceipt {
+  instructionId: string;
+}
+
+export interface WorkSessionOwnerStop {
+  scope: WorkSessionOwnerScope | undefined;
+  generation?: string | undefined;
+}
+
+export interface WorkSessionOwnerLimit {
+  agentId: string;
+  limit?: number | undefined;
+}
+
+export interface WorkSessionLimitStatus {
+  limit: number;
+  isDefaultLimit: boolean;
+}
+
+export interface WorkSessionLiveApprovals {
+  requests: WorkSessionLiveApproval[];
+}
+
+export interface WorkSessionLiveApproval {
+  scope: WorkSessionOwnerScope | undefined;
+  generation: string;
+  responder: string;
+  title: string;
+  question: Buffer;
+  kind: RequestKind;
+  deadlineAtMs?: bigint | undefined;
+  notificationId?: string | undefined;
+}
+
+export interface WorkSessionOwnerAnswer {
+  scope: WorkSessionOwnerScope | undefined;
+  generation: string;
+  responder: string;
+  answer: TypedAnswer | undefined;
 }
 
 export interface AgentTaskDocumentRequest {
@@ -1593,6 +1704,1512 @@ export const AgentTaskDetail: MessageFns<AgentTaskDetail> = {
     message.hasHandover = object.hasHandover ?? false;
     message.observationUntilMs = (object.observationUntilMs !== undefined && object.observationUntilMs !== null)
       ? BigInt(object.observationUntilMs)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionOwnerScope(): WorkSessionOwnerScope {
+  return { task: undefined, sessionId: "" };
+}
+
+export const WorkSessionOwnerScope: MessageFns<WorkSessionOwnerScope> = {
+  encode(message: WorkSessionOwnerScope, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.task !== undefined) {
+      AgentTaskRequest.encode(message.task, writer.uint32(10).fork()).join();
+    }
+    if (message.sessionId !== "") {
+      writer.uint32(18).string(message.sessionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionOwnerScope {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionOwnerScope();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.task = AgentTaskRequest.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.sessionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionOwnerScope>, I>>(base?: I): WorkSessionOwnerScope {
+    return WorkSessionOwnerScope.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionOwnerScope>, I>>(object: I): WorkSessionOwnerScope {
+    const message = createBaseWorkSessionOwnerScope();
+    message.task = (object.task !== undefined && object.task !== null)
+      ? AgentTaskRequest.fromPartial(object.task)
+      : undefined;
+    message.sessionId = object.sessionId ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionRow(): WorkSessionRow {
+  return {
+    sessionId: "",
+    title: "",
+    state: "",
+    generation: undefined,
+    replaces: undefined,
+    awaitingApproval: false,
+    canStop: false,
+    canInstruct: false,
+  };
+}
+
+export const WorkSessionRow: MessageFns<WorkSessionRow> = {
+  encode(message: WorkSessionRow, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.sessionId !== "") {
+      writer.uint32(10).string(message.sessionId);
+    }
+    if (message.title !== "") {
+      writer.uint32(18).string(message.title);
+    }
+    if (message.state !== "") {
+      writer.uint32(26).string(message.state);
+    }
+    if (message.generation !== undefined) {
+      writer.uint32(34).string(message.generation);
+    }
+    if (message.replaces !== undefined) {
+      writer.uint32(42).string(message.replaces);
+    }
+    if (message.awaitingApproval !== false) {
+      writer.uint32(48).bool(message.awaitingApproval);
+    }
+    if (message.canStop !== false) {
+      writer.uint32(56).bool(message.canStop);
+    }
+    if (message.canInstruct !== false) {
+      writer.uint32(64).bool(message.canInstruct);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionRow {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionRow();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sessionId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.state = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.generation = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.replaces = reader.string();
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.awaitingApproval = reader.bool();
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.canStop = reader.bool();
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.canInstruct = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionRow>, I>>(base?: I): WorkSessionRow {
+    return WorkSessionRow.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionRow>, I>>(object: I): WorkSessionRow {
+    const message = createBaseWorkSessionRow();
+    message.sessionId = object.sessionId ?? "";
+    message.title = object.title ?? "";
+    message.state = object.state ?? "";
+    message.generation = object.generation ?? undefined;
+    message.replaces = object.replaces ?? undefined;
+    message.awaitingApproval = object.awaitingApproval ?? false;
+    message.canStop = object.canStop ?? false;
+    message.canInstruct = object.canInstruct ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkSessionList(): WorkSessionList {
+  return { sessions: [], limit: 0, isDefaultLimit: false, coordination: [] };
+}
+
+export const WorkSessionList: MessageFns<WorkSessionList> = {
+  encode(message: WorkSessionList, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.sessions) {
+      WorkSessionRow.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.limit !== 0) {
+      writer.uint32(16).uint32(message.limit);
+    }
+    if (message.isDefaultLimit !== false) {
+      writer.uint32(24).bool(message.isDefaultLimit);
+    }
+    for (const v of message.coordination) {
+      WorkSessionCoordinationEvent.encode(v!, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionList {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionList();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.sessions.push(WorkSessionRow.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.limit = reader.uint32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.isDefaultLimit = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.coordination.push(WorkSessionCoordinationEvent.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionList>, I>>(base?: I): WorkSessionList {
+    return WorkSessionList.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionList>, I>>(object: I): WorkSessionList {
+    const message = createBaseWorkSessionList();
+    message.sessions = object.sessions?.map((e) => WorkSessionRow.fromPartial(e)) || [];
+    message.limit = object.limit ?? 0;
+    message.isDefaultLimit = object.isDefaultLimit ?? false;
+    message.coordination = object.coordination?.map((e) => WorkSessionCoordinationEvent.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseWorkSessionCoordinationEvent(): WorkSessionCoordinationEvent {
+  return { eventId: "", sessionTitle: "", kind: "", occurredAtMs: 0n };
+}
+
+export const WorkSessionCoordinationEvent: MessageFns<WorkSessionCoordinationEvent> = {
+  encode(message: WorkSessionCoordinationEvent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.eventId !== "") {
+      writer.uint32(10).string(message.eventId);
+    }
+    if (message.sessionTitle !== "") {
+      writer.uint32(18).string(message.sessionTitle);
+    }
+    if (message.kind !== "") {
+      writer.uint32(26).string(message.kind);
+    }
+    if (message.occurredAtMs !== 0n) {
+      if (BigInt.asIntN(64, message.occurredAtMs) !== message.occurredAtMs) {
+        throw new globalThis.Error("value provided for field message.occurredAtMs of type int64 too large");
+      }
+      writer.uint32(32).int64(message.occurredAtMs);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionCoordinationEvent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionCoordinationEvent();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.eventId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.sessionTitle = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.kind = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.occurredAtMs = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionCoordinationEvent>, I>>(base?: I): WorkSessionCoordinationEvent {
+    return WorkSessionCoordinationEvent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionCoordinationEvent>, I>>(object: I): WorkSessionCoordinationEvent {
+    const message = createBaseWorkSessionCoordinationEvent();
+    message.eventId = object.eventId ?? "";
+    message.sessionTitle = object.sessionTitle ?? "";
+    message.kind = object.kind ?? "";
+    message.occurredAtMs = (object.occurredAtMs !== undefined && object.occurredAtMs !== null)
+      ? BigInt(object.occurredAtMs)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseWorkSessionTimelineRequest(): WorkSessionTimelineRequest {
+  return { scope: undefined, before: undefined, limit: 0 };
+}
+
+export const WorkSessionTimelineRequest: MessageFns<WorkSessionTimelineRequest> = {
+  encode(message: WorkSessionTimelineRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      WorkSessionOwnerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.before !== undefined) {
+      if (BigInt.asIntN(64, message.before) !== message.before) {
+        throw new globalThis.Error("value provided for field message.before of type int64 too large");
+      }
+      writer.uint32(16).int64(message.before);
+    }
+    if (message.limit !== 0) {
+      writer.uint32(24).uint32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionTimelineRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionTimelineRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = WorkSessionOwnerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.before = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.limit = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionTimelineRequest>, I>>(base?: I): WorkSessionTimelineRequest {
+    return WorkSessionTimelineRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionTimelineRequest>, I>>(object: I): WorkSessionTimelineRequest {
+    const message = createBaseWorkSessionTimelineRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? WorkSessionOwnerScope.fromPartial(object.scope)
+      : undefined;
+    message.before = (object.before !== undefined && object.before !== null) ? BigInt(object.before) : undefined;
+    message.limit = object.limit ?? 0;
+    return message;
+  },
+};
+
+function createBaseWorkSessionTimeline(): WorkSessionTimeline {
+  return { session: undefined, items: [], nextBefore: undefined };
+}
+
+export const WorkSessionTimeline: MessageFns<WorkSessionTimeline> = {
+  encode(message: WorkSessionTimeline, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.session !== undefined) {
+      WorkSessionRow.encode(message.session, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.items) {
+      WorkSessionTimelineItem.encode(v!, writer.uint32(18).fork()).join();
+    }
+    if (message.nextBefore !== undefined) {
+      if (BigInt.asIntN(64, message.nextBefore) !== message.nextBefore) {
+        throw new globalThis.Error("value provided for field message.nextBefore of type int64 too large");
+      }
+      writer.uint32(24).int64(message.nextBefore);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionTimeline {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionTimeline();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.session = WorkSessionRow.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.items.push(WorkSessionTimelineItem.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.nextBefore = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionTimeline>, I>>(base?: I): WorkSessionTimeline {
+    return WorkSessionTimeline.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionTimeline>, I>>(object: I): WorkSessionTimeline {
+    const message = createBaseWorkSessionTimeline();
+    message.session = (object.session !== undefined && object.session !== null)
+      ? WorkSessionRow.fromPartial(object.session)
+      : undefined;
+    message.items = object.items?.map((e) => WorkSessionTimelineItem.fromPartial(e)) || [];
+    message.nextBefore = (object.nextBefore !== undefined && object.nextBefore !== null)
+      ? BigInt(object.nextBefore)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionTimelineItem(): WorkSessionTimelineItem {
+  return { ordinal: 0n, kind: "", instructionState: undefined, instructionText: undefined, fields: [] };
+}
+
+export const WorkSessionTimelineItem: MessageFns<WorkSessionTimelineItem> = {
+  encode(message: WorkSessionTimelineItem, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ordinal !== 0n) {
+      if (BigInt.asIntN(64, message.ordinal) !== message.ordinal) {
+        throw new globalThis.Error("value provided for field message.ordinal of type int64 too large");
+      }
+      writer.uint32(8).int64(message.ordinal);
+    }
+    if (message.kind !== "") {
+      writer.uint32(18).string(message.kind);
+    }
+    if (message.instructionState !== undefined) {
+      writer.uint32(26).string(message.instructionState);
+    }
+    if (message.instructionText !== undefined) {
+      writer.uint32(34).string(message.instructionText);
+    }
+    for (const v of message.fields) {
+      WorkSessionTimelineField.encode(v!, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionTimelineItem {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionTimelineItem();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.ordinal = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.kind = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.instructionState = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.instructionText = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.fields.push(WorkSessionTimelineField.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionTimelineItem>, I>>(base?: I): WorkSessionTimelineItem {
+    return WorkSessionTimelineItem.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionTimelineItem>, I>>(object: I): WorkSessionTimelineItem {
+    const message = createBaseWorkSessionTimelineItem();
+    message.ordinal = (object.ordinal !== undefined && object.ordinal !== null) ? BigInt(object.ordinal) : 0n;
+    message.kind = object.kind ?? "";
+    message.instructionState = object.instructionState ?? undefined;
+    message.instructionText = object.instructionText ?? undefined;
+    message.fields = object.fields?.map((e) => WorkSessionTimelineField.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseWorkSessionTimelineField(): WorkSessionTimelineField {
+  return { name: "", body: Buffer.alloc(0), totalBytes: 0n };
+}
+
+export const WorkSessionTimelineField: MessageFns<WorkSessionTimelineField> = {
+  encode(message: WorkSessionTimelineField, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.body.length !== 0) {
+      writer.uint32(18).bytes(message.body);
+    }
+    if (message.totalBytes !== 0n) {
+      if (BigInt.asIntN(64, message.totalBytes) !== message.totalBytes) {
+        throw new globalThis.Error("value provided for field message.totalBytes of type int64 too large");
+      }
+      writer.uint32(24).int64(message.totalBytes);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionTimelineField {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionTimelineField();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.body = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.totalBytes = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionTimelineField>, I>>(base?: I): WorkSessionTimelineField {
+    return WorkSessionTimelineField.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionTimelineField>, I>>(object: I): WorkSessionTimelineField {
+    const message = createBaseWorkSessionTimelineField();
+    message.name = object.name ?? "";
+    message.body = object.body ?? Buffer.alloc(0);
+    message.totalBytes = (object.totalBytes !== undefined && object.totalBytes !== null)
+      ? BigInt(object.totalBytes)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseWorkSessionTimelineMore(): WorkSessionTimelineMore {
+  return { scope: undefined, ordinal: 0n, field: "", offset: 0 };
+}
+
+export const WorkSessionTimelineMore: MessageFns<WorkSessionTimelineMore> = {
+  encode(message: WorkSessionTimelineMore, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      WorkSessionOwnerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.ordinal !== 0n) {
+      if (BigInt.asIntN(64, message.ordinal) !== message.ordinal) {
+        throw new globalThis.Error("value provided for field message.ordinal of type int64 too large");
+      }
+      writer.uint32(16).int64(message.ordinal);
+    }
+    if (message.field !== "") {
+      writer.uint32(26).string(message.field);
+    }
+    if (message.offset !== 0) {
+      writer.uint32(32).uint32(message.offset);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionTimelineMore {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionTimelineMore();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = WorkSessionOwnerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.ordinal = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.field = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.offset = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionTimelineMore>, I>>(base?: I): WorkSessionTimelineMore {
+    return WorkSessionTimelineMore.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionTimelineMore>, I>>(object: I): WorkSessionTimelineMore {
+    const message = createBaseWorkSessionTimelineMore();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? WorkSessionOwnerScope.fromPartial(object.scope)
+      : undefined;
+    message.ordinal = (object.ordinal !== undefined && object.ordinal !== null) ? BigInt(object.ordinal) : 0n;
+    message.field = object.field ?? "";
+    message.offset = object.offset ?? 0;
+    return message;
+  },
+};
+
+function createBaseWorkSessionOwnerInstruction(): WorkSessionOwnerInstruction {
+  return { scope: undefined, requestId: "", text: "" };
+}
+
+export const WorkSessionOwnerInstruction: MessageFns<WorkSessionOwnerInstruction> = {
+  encode(message: WorkSessionOwnerInstruction, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      WorkSessionOwnerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    if (message.text !== "") {
+      writer.uint32(26).string(message.text);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionOwnerInstruction {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionOwnerInstruction();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = WorkSessionOwnerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.text = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionOwnerInstruction>, I>>(base?: I): WorkSessionOwnerInstruction {
+    return WorkSessionOwnerInstruction.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionOwnerInstruction>, I>>(object: I): WorkSessionOwnerInstruction {
+    const message = createBaseWorkSessionOwnerInstruction();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? WorkSessionOwnerScope.fromPartial(object.scope)
+      : undefined;
+    message.requestId = object.requestId ?? "";
+    message.text = object.text ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionInstructionReceipt(): WorkSessionInstructionReceipt {
+  return { instructionId: "" };
+}
+
+export const WorkSessionInstructionReceipt: MessageFns<WorkSessionInstructionReceipt> = {
+  encode(message: WorkSessionInstructionReceipt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.instructionId !== "") {
+      writer.uint32(10).string(message.instructionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionInstructionReceipt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionInstructionReceipt();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.instructionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionInstructionReceipt>, I>>(base?: I): WorkSessionInstructionReceipt {
+    return WorkSessionInstructionReceipt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionInstructionReceipt>, I>>(
+    object: I,
+  ): WorkSessionInstructionReceipt {
+    const message = createBaseWorkSessionInstructionReceipt();
+    message.instructionId = object.instructionId ?? "";
+    return message;
+  },
+};
+
+function createBaseWorkSessionOwnerStop(): WorkSessionOwnerStop {
+  return { scope: undefined, generation: undefined };
+}
+
+export const WorkSessionOwnerStop: MessageFns<WorkSessionOwnerStop> = {
+  encode(message: WorkSessionOwnerStop, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      WorkSessionOwnerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.generation !== undefined) {
+      writer.uint32(18).string(message.generation);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionOwnerStop {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionOwnerStop();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = WorkSessionOwnerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.generation = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionOwnerStop>, I>>(base?: I): WorkSessionOwnerStop {
+    return WorkSessionOwnerStop.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionOwnerStop>, I>>(object: I): WorkSessionOwnerStop {
+    const message = createBaseWorkSessionOwnerStop();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? WorkSessionOwnerScope.fromPartial(object.scope)
+      : undefined;
+    message.generation = object.generation ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionOwnerLimit(): WorkSessionOwnerLimit {
+  return { agentId: "", limit: undefined };
+}
+
+export const WorkSessionOwnerLimit: MessageFns<WorkSessionOwnerLimit> = {
+  encode(message: WorkSessionOwnerLimit, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.limit !== undefined) {
+      writer.uint32(16).uint32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionOwnerLimit {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionOwnerLimit();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.limit = reader.uint32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionOwnerLimit>, I>>(base?: I): WorkSessionOwnerLimit {
+    return WorkSessionOwnerLimit.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionOwnerLimit>, I>>(object: I): WorkSessionOwnerLimit {
+    const message = createBaseWorkSessionOwnerLimit();
+    message.agentId = object.agentId ?? "";
+    message.limit = object.limit ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionLimitStatus(): WorkSessionLimitStatus {
+  return { limit: 0, isDefaultLimit: false };
+}
+
+export const WorkSessionLimitStatus: MessageFns<WorkSessionLimitStatus> = {
+  encode(message: WorkSessionLimitStatus, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.limit !== 0) {
+      writer.uint32(8).uint32(message.limit);
+    }
+    if (message.isDefaultLimit !== false) {
+      writer.uint32(16).bool(message.isDefaultLimit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionLimitStatus {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionLimitStatus();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.limit = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.isDefaultLimit = reader.bool();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionLimitStatus>, I>>(base?: I): WorkSessionLimitStatus {
+    return WorkSessionLimitStatus.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionLimitStatus>, I>>(object: I): WorkSessionLimitStatus {
+    const message = createBaseWorkSessionLimitStatus();
+    message.limit = object.limit ?? 0;
+    message.isDefaultLimit = object.isDefaultLimit ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkSessionLiveApprovals(): WorkSessionLiveApprovals {
+  return { requests: [] };
+}
+
+export const WorkSessionLiveApprovals: MessageFns<WorkSessionLiveApprovals> = {
+  encode(message: WorkSessionLiveApprovals, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.requests) {
+      WorkSessionLiveApproval.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionLiveApprovals {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionLiveApprovals();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requests.push(WorkSessionLiveApproval.decode(reader, reader.uint32()));
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionLiveApprovals>, I>>(base?: I): WorkSessionLiveApprovals {
+    return WorkSessionLiveApprovals.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionLiveApprovals>, I>>(object: I): WorkSessionLiveApprovals {
+    const message = createBaseWorkSessionLiveApprovals();
+    message.requests = object.requests?.map((e) => WorkSessionLiveApproval.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseWorkSessionLiveApproval(): WorkSessionLiveApproval {
+  return {
+    scope: undefined,
+    generation: "",
+    responder: "",
+    title: "",
+    question: Buffer.alloc(0),
+    kind: 0,
+    deadlineAtMs: undefined,
+    notificationId: undefined,
+  };
+}
+
+export const WorkSessionLiveApproval: MessageFns<WorkSessionLiveApproval> = {
+  encode(message: WorkSessionLiveApproval, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      WorkSessionOwnerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.generation !== "") {
+      writer.uint32(18).string(message.generation);
+    }
+    if (message.responder !== "") {
+      writer.uint32(26).string(message.responder);
+    }
+    if (message.title !== "") {
+      writer.uint32(34).string(message.title);
+    }
+    if (message.question.length !== 0) {
+      writer.uint32(42).bytes(message.question);
+    }
+    if (message.kind !== 0) {
+      writer.uint32(48).int32(message.kind);
+    }
+    if (message.deadlineAtMs !== undefined) {
+      if (BigInt.asIntN(64, message.deadlineAtMs) !== message.deadlineAtMs) {
+        throw new globalThis.Error("value provided for field message.deadlineAtMs of type int64 too large");
+      }
+      writer.uint32(56).int64(message.deadlineAtMs);
+    }
+    if (message.notificationId !== undefined) {
+      writer.uint32(66).string(message.notificationId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionLiveApproval {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionLiveApproval();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = WorkSessionOwnerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.generation = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.responder = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.title = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.question = Buffer.from(reader.bytes());
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.kind = reader.int32() as any;
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.deadlineAtMs = reader.int64() as bigint;
+            continue;
+          }
+          case 8: {
+            if (tag !== 66) {
+              break;
+            }
+
+            message.notificationId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionLiveApproval>, I>>(base?: I): WorkSessionLiveApproval {
+    return WorkSessionLiveApproval.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionLiveApproval>, I>>(object: I): WorkSessionLiveApproval {
+    const message = createBaseWorkSessionLiveApproval();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? WorkSessionOwnerScope.fromPartial(object.scope)
+      : undefined;
+    message.generation = object.generation ?? "";
+    message.responder = object.responder ?? "";
+    message.title = object.title ?? "";
+    message.question = object.question ?? Buffer.alloc(0);
+    message.kind = object.kind ?? 0;
+    message.deadlineAtMs = (object.deadlineAtMs !== undefined && object.deadlineAtMs !== null)
+      ? BigInt(object.deadlineAtMs)
+      : undefined;
+    message.notificationId = object.notificationId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseWorkSessionOwnerAnswer(): WorkSessionOwnerAnswer {
+  return { scope: undefined, generation: "", responder: "", answer: undefined };
+}
+
+export const WorkSessionOwnerAnswer: MessageFns<WorkSessionOwnerAnswer> = {
+  encode(message: WorkSessionOwnerAnswer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      WorkSessionOwnerScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.generation !== "") {
+      writer.uint32(18).string(message.generation);
+    }
+    if (message.responder !== "") {
+      writer.uint32(26).string(message.responder);
+    }
+    if (message.answer !== undefined) {
+      TypedAnswer.encode(message.answer, writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkSessionOwnerAnswer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkSessionOwnerAnswer();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.scope = WorkSessionOwnerScope.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.generation = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.responder = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.answer = TypedAnswer.decode(reader, reader.uint32());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkSessionOwnerAnswer>, I>>(base?: I): WorkSessionOwnerAnswer {
+    return WorkSessionOwnerAnswer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkSessionOwnerAnswer>, I>>(object: I): WorkSessionOwnerAnswer {
+    const message = createBaseWorkSessionOwnerAnswer();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? WorkSessionOwnerScope.fromPartial(object.scope)
+      : undefined;
+    message.generation = object.generation ?? "";
+    message.responder = object.responder ?? "";
+    message.answer = (object.answer !== undefined && object.answer !== null)
+      ? TypedAnswer.fromPartial(object.answer)
       : undefined;
     return message;
   },
@@ -11507,6 +13124,97 @@ export const AgentsService = {
     responseSerialize: (value: AgentTaskDetail): Buffer => Buffer.from(AgentTaskDetail.encode(value).finish()),
     responseDeserialize: (value: Buffer): AgentTaskDetail => AgentTaskDetail.decode(value),
   },
+  listWorkSessions: {
+    path: "/chapchoo.computers.Agents/ListWorkSessions" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskRequest): Buffer => Buffer.from(AgentTaskRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskRequest => AgentTaskRequest.decode(value),
+    responseSerialize: (value: WorkSessionList): Buffer => Buffer.from(WorkSessionList.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionList => WorkSessionList.decode(value),
+  },
+  workSessionHistory: {
+    path: "/chapchoo.computers.Agents/WorkSessionHistory" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionTimelineRequest): Buffer =>
+      Buffer.from(WorkSessionTimelineRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionTimelineRequest => WorkSessionTimelineRequest.decode(value),
+    responseSerialize: (value: WorkSessionTimeline): Buffer => Buffer.from(WorkSessionTimeline.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionTimeline => WorkSessionTimeline.decode(value),
+  },
+  readWorkSessionField: {
+    path: "/chapchoo.computers.Agents/ReadWorkSessionField" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionTimelineMore): Buffer =>
+      Buffer.from(WorkSessionTimelineMore.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionTimelineMore => WorkSessionTimelineMore.decode(value),
+    responseSerialize: (value: WorkSessionTimelineField): Buffer =>
+      Buffer.from(WorkSessionTimelineField.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionTimelineField => WorkSessionTimelineField.decode(value),
+  },
+  instructWorkSession: {
+    path: "/chapchoo.computers.Agents/InstructWorkSession" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerInstruction): Buffer =>
+      Buffer.from(WorkSessionOwnerInstruction.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerInstruction => WorkSessionOwnerInstruction.decode(value),
+    responseSerialize: (value: WorkSessionInstructionReceipt): Buffer =>
+      Buffer.from(WorkSessionInstructionReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionInstructionReceipt => WorkSessionInstructionReceipt.decode(value),
+  },
+  stopWorkSession: {
+    path: "/chapchoo.computers.Agents/StopWorkSession" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerStop): Buffer => Buffer.from(WorkSessionOwnerStop.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerStop => WorkSessionOwnerStop.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
+  getWorkSessionLimit: {
+    path: "/chapchoo.computers.Agents/GetWorkSessionLimit" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: WorkSessionLimitStatus): Buffer =>
+      Buffer.from(WorkSessionLimitStatus.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLimitStatus => WorkSessionLimitStatus.decode(value),
+  },
+  setWorkSessionLimit: {
+    path: "/chapchoo.computers.Agents/SetWorkSessionLimit" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerLimit): Buffer =>
+      Buffer.from(WorkSessionOwnerLimit.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerLimit => WorkSessionOwnerLimit.decode(value),
+    responseSerialize: (value: WorkSessionLimitStatus): Buffer =>
+      Buffer.from(WorkSessionLimitStatus.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLimitStatus => WorkSessionLimitStatus.decode(value),
+  },
+  workSessionApprovals: {
+    path: "/chapchoo.computers.Agents/WorkSessionApprovals" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: WorkSessionLiveApprovals): Buffer =>
+      Buffer.from(WorkSessionLiveApprovals.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLiveApprovals => WorkSessionLiveApprovals.decode(value),
+  },
+  answerWorkSession: {
+    path: "/chapchoo.computers.Agents/AnswerWorkSession" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerAnswer): Buffer =>
+      Buffer.from(WorkSessionOwnerAnswer.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerAnswer => WorkSessionOwnerAnswer.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
   readTaskDocument: {
     path: "/chapchoo.computers.Agents/ReadTaskDocument" as const,
     requestStream: false as const,
@@ -11805,6 +13513,15 @@ export interface AgentsServer extends UntypedServiceImplementation {
   getInTeam: handleUnaryCall<TeamAgentRequest, Agent>;
   listTasks: handleUnaryCall<AgentTaskPageRequest, AgentTaskPage>;
   getTask: handleUnaryCall<AgentTaskRequest, AgentTaskDetail>;
+  listWorkSessions: handleUnaryCall<AgentTaskRequest, WorkSessionList>;
+  workSessionHistory: handleUnaryCall<WorkSessionTimelineRequest, WorkSessionTimeline>;
+  readWorkSessionField: handleUnaryCall<WorkSessionTimelineMore, WorkSessionTimelineField>;
+  instructWorkSession: handleUnaryCall<WorkSessionOwnerInstruction, WorkSessionInstructionReceipt>;
+  stopWorkSession: handleUnaryCall<WorkSessionOwnerStop, Empty>;
+  getWorkSessionLimit: handleUnaryCall<AgentRequest, WorkSessionLimitStatus>;
+  setWorkSessionLimit: handleUnaryCall<WorkSessionOwnerLimit, WorkSessionLimitStatus>;
+  workSessionApprovals: handleUnaryCall<AgentRequest, WorkSessionLiveApprovals>;
+  answerWorkSession: handleUnaryCall<WorkSessionOwnerAnswer, Empty>;
   readTaskDocument: handleUnaryCall<AgentTaskDocumentRequest, AgentTaskDocumentChunk>;
   taskActivity: handleUnaryCall<AgentTaskActivityRequest, AgentTaskActivity>;
   controlTaskExecution: handleUnaryCall<AgentTaskExecutionCommand, AgentTaskExecutionReceipt>;
@@ -12024,6 +13741,141 @@ export interface AgentsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AgentTaskDetail) => void,
+  ): ClientUnaryCall;
+  listWorkSessions(
+    request: AgentTaskRequest,
+    callback: (error: ServiceError | null, response: WorkSessionList) => void,
+  ): ClientUnaryCall;
+  listWorkSessions(
+    request: AgentTaskRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionList) => void,
+  ): ClientUnaryCall;
+  listWorkSessions(
+    request: AgentTaskRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionList) => void,
+  ): ClientUnaryCall;
+  workSessionHistory(
+    request: WorkSessionTimelineRequest,
+    callback: (error: ServiceError | null, response: WorkSessionTimeline) => void,
+  ): ClientUnaryCall;
+  workSessionHistory(
+    request: WorkSessionTimelineRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionTimeline) => void,
+  ): ClientUnaryCall;
+  workSessionHistory(
+    request: WorkSessionTimelineRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionTimeline) => void,
+  ): ClientUnaryCall;
+  readWorkSessionField(
+    request: WorkSessionTimelineMore,
+    callback: (error: ServiceError | null, response: WorkSessionTimelineField) => void,
+  ): ClientUnaryCall;
+  readWorkSessionField(
+    request: WorkSessionTimelineMore,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionTimelineField) => void,
+  ): ClientUnaryCall;
+  readWorkSessionField(
+    request: WorkSessionTimelineMore,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionTimelineField) => void,
+  ): ClientUnaryCall;
+  instructWorkSession(
+    request: WorkSessionOwnerInstruction,
+    callback: (error: ServiceError | null, response: WorkSessionInstructionReceipt) => void,
+  ): ClientUnaryCall;
+  instructWorkSession(
+    request: WorkSessionOwnerInstruction,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionInstructionReceipt) => void,
+  ): ClientUnaryCall;
+  instructWorkSession(
+    request: WorkSessionOwnerInstruction,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionInstructionReceipt) => void,
+  ): ClientUnaryCall;
+  stopWorkSession(
+    request: WorkSessionOwnerStop,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  stopWorkSession(
+    request: WorkSessionOwnerStop,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  stopWorkSession(
+    request: WorkSessionOwnerStop,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  getWorkSessionLimit(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  getWorkSessionLimit(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  getWorkSessionLimit(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  setWorkSessionLimit(
+    request: WorkSessionOwnerLimit,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  setWorkSessionLimit(
+    request: WorkSessionOwnerLimit,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  setWorkSessionLimit(
+    request: WorkSessionOwnerLimit,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  workSessionApprovals(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: WorkSessionLiveApprovals) => void,
+  ): ClientUnaryCall;
+  workSessionApprovals(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLiveApprovals) => void,
+  ): ClientUnaryCall;
+  workSessionApprovals(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLiveApprovals) => void,
+  ): ClientUnaryCall;
+  answerWorkSession(
+    request: WorkSessionOwnerAnswer,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  answerWorkSession(
+    request: WorkSessionOwnerAnswer,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  answerWorkSession(
+    request: WorkSessionOwnerAnswer,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
   ): ClientUnaryCall;
   readTaskDocument(
     request: AgentTaskDocumentRequest,
@@ -12698,6 +14550,97 @@ export const LocalAgentsService = {
     responseSerialize: (value: AgentTaskDetail): Buffer => Buffer.from(AgentTaskDetail.encode(value).finish()),
     responseDeserialize: (value: Buffer): AgentTaskDetail => AgentTaskDetail.decode(value),
   },
+  listWorkSessions: {
+    path: "/chapchoo.computers.LocalAgents/ListWorkSessions" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentTaskRequest): Buffer => Buffer.from(AgentTaskRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentTaskRequest => AgentTaskRequest.decode(value),
+    responseSerialize: (value: WorkSessionList): Buffer => Buffer.from(WorkSessionList.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionList => WorkSessionList.decode(value),
+  },
+  workSessionHistory: {
+    path: "/chapchoo.computers.LocalAgents/WorkSessionHistory" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionTimelineRequest): Buffer =>
+      Buffer.from(WorkSessionTimelineRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionTimelineRequest => WorkSessionTimelineRequest.decode(value),
+    responseSerialize: (value: WorkSessionTimeline): Buffer => Buffer.from(WorkSessionTimeline.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionTimeline => WorkSessionTimeline.decode(value),
+  },
+  readWorkSessionField: {
+    path: "/chapchoo.computers.LocalAgents/ReadWorkSessionField" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionTimelineMore): Buffer =>
+      Buffer.from(WorkSessionTimelineMore.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionTimelineMore => WorkSessionTimelineMore.decode(value),
+    responseSerialize: (value: WorkSessionTimelineField): Buffer =>
+      Buffer.from(WorkSessionTimelineField.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionTimelineField => WorkSessionTimelineField.decode(value),
+  },
+  instructWorkSession: {
+    path: "/chapchoo.computers.LocalAgents/InstructWorkSession" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerInstruction): Buffer =>
+      Buffer.from(WorkSessionOwnerInstruction.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerInstruction => WorkSessionOwnerInstruction.decode(value),
+    responseSerialize: (value: WorkSessionInstructionReceipt): Buffer =>
+      Buffer.from(WorkSessionInstructionReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionInstructionReceipt => WorkSessionInstructionReceipt.decode(value),
+  },
+  stopWorkSession: {
+    path: "/chapchoo.computers.LocalAgents/StopWorkSession" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerStop): Buffer => Buffer.from(WorkSessionOwnerStop.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerStop => WorkSessionOwnerStop.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
+  getWorkSessionLimit: {
+    path: "/chapchoo.computers.LocalAgents/GetWorkSessionLimit" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: WorkSessionLimitStatus): Buffer =>
+      Buffer.from(WorkSessionLimitStatus.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLimitStatus => WorkSessionLimitStatus.decode(value),
+  },
+  setWorkSessionLimit: {
+    path: "/chapchoo.computers.LocalAgents/SetWorkSessionLimit" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerLimit): Buffer =>
+      Buffer.from(WorkSessionOwnerLimit.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerLimit => WorkSessionOwnerLimit.decode(value),
+    responseSerialize: (value: WorkSessionLimitStatus): Buffer =>
+      Buffer.from(WorkSessionLimitStatus.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLimitStatus => WorkSessionLimitStatus.decode(value),
+  },
+  workSessionApprovals: {
+    path: "/chapchoo.computers.LocalAgents/WorkSessionApprovals" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: AgentRequest): Buffer => Buffer.from(AgentRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): AgentRequest => AgentRequest.decode(value),
+    responseSerialize: (value: WorkSessionLiveApprovals): Buffer =>
+      Buffer.from(WorkSessionLiveApprovals.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLiveApprovals => WorkSessionLiveApprovals.decode(value),
+  },
+  answerWorkSession: {
+    path: "/chapchoo.computers.LocalAgents/AnswerWorkSession" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkSessionOwnerAnswer): Buffer =>
+      Buffer.from(WorkSessionOwnerAnswer.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkSessionOwnerAnswer => WorkSessionOwnerAnswer.decode(value),
+    responseSerialize: (value: Empty): Buffer => Buffer.from(Empty.encode(value).finish()),
+    responseDeserialize: (value: Buffer): Empty => Empty.decode(value),
+  },
   readTaskDocument: {
     path: "/chapchoo.computers.LocalAgents/ReadTaskDocument" as const,
     requestStream: false as const,
@@ -13024,6 +14967,15 @@ export const LocalAgentsService = {
 export interface LocalAgentsServer extends UntypedServiceImplementation {
   listTasks: handleUnaryCall<AgentTaskPageRequest, AgentTaskPage>;
   getTask: handleUnaryCall<AgentTaskRequest, AgentTaskDetail>;
+  listWorkSessions: handleUnaryCall<AgentTaskRequest, WorkSessionList>;
+  workSessionHistory: handleUnaryCall<WorkSessionTimelineRequest, WorkSessionTimeline>;
+  readWorkSessionField: handleUnaryCall<WorkSessionTimelineMore, WorkSessionTimelineField>;
+  instructWorkSession: handleUnaryCall<WorkSessionOwnerInstruction, WorkSessionInstructionReceipt>;
+  stopWorkSession: handleUnaryCall<WorkSessionOwnerStop, Empty>;
+  getWorkSessionLimit: handleUnaryCall<AgentRequest, WorkSessionLimitStatus>;
+  setWorkSessionLimit: handleUnaryCall<WorkSessionOwnerLimit, WorkSessionLimitStatus>;
+  workSessionApprovals: handleUnaryCall<AgentRequest, WorkSessionLiveApprovals>;
+  answerWorkSession: handleUnaryCall<WorkSessionOwnerAnswer, Empty>;
   readTaskDocument: handleUnaryCall<AgentTaskDocumentRequest, AgentTaskDocumentChunk>;
   taskActivity: handleUnaryCall<AgentTaskActivityRequest, AgentTaskActivity>;
   controlTaskExecution: handleUnaryCall<AgentTaskExecutionCommand, AgentTaskExecutionReceipt>;
@@ -13089,6 +15041,141 @@ export interface LocalAgentsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AgentTaskDetail) => void,
+  ): ClientUnaryCall;
+  listWorkSessions(
+    request: AgentTaskRequest,
+    callback: (error: ServiceError | null, response: WorkSessionList) => void,
+  ): ClientUnaryCall;
+  listWorkSessions(
+    request: AgentTaskRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionList) => void,
+  ): ClientUnaryCall;
+  listWorkSessions(
+    request: AgentTaskRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionList) => void,
+  ): ClientUnaryCall;
+  workSessionHistory(
+    request: WorkSessionTimelineRequest,
+    callback: (error: ServiceError | null, response: WorkSessionTimeline) => void,
+  ): ClientUnaryCall;
+  workSessionHistory(
+    request: WorkSessionTimelineRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionTimeline) => void,
+  ): ClientUnaryCall;
+  workSessionHistory(
+    request: WorkSessionTimelineRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionTimeline) => void,
+  ): ClientUnaryCall;
+  readWorkSessionField(
+    request: WorkSessionTimelineMore,
+    callback: (error: ServiceError | null, response: WorkSessionTimelineField) => void,
+  ): ClientUnaryCall;
+  readWorkSessionField(
+    request: WorkSessionTimelineMore,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionTimelineField) => void,
+  ): ClientUnaryCall;
+  readWorkSessionField(
+    request: WorkSessionTimelineMore,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionTimelineField) => void,
+  ): ClientUnaryCall;
+  instructWorkSession(
+    request: WorkSessionOwnerInstruction,
+    callback: (error: ServiceError | null, response: WorkSessionInstructionReceipt) => void,
+  ): ClientUnaryCall;
+  instructWorkSession(
+    request: WorkSessionOwnerInstruction,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionInstructionReceipt) => void,
+  ): ClientUnaryCall;
+  instructWorkSession(
+    request: WorkSessionOwnerInstruction,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionInstructionReceipt) => void,
+  ): ClientUnaryCall;
+  stopWorkSession(
+    request: WorkSessionOwnerStop,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  stopWorkSession(
+    request: WorkSessionOwnerStop,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  stopWorkSession(
+    request: WorkSessionOwnerStop,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  getWorkSessionLimit(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  getWorkSessionLimit(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  getWorkSessionLimit(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  setWorkSessionLimit(
+    request: WorkSessionOwnerLimit,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  setWorkSessionLimit(
+    request: WorkSessionOwnerLimit,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  setWorkSessionLimit(
+    request: WorkSessionOwnerLimit,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLimitStatus) => void,
+  ): ClientUnaryCall;
+  workSessionApprovals(
+    request: AgentRequest,
+    callback: (error: ServiceError | null, response: WorkSessionLiveApprovals) => void,
+  ): ClientUnaryCall;
+  workSessionApprovals(
+    request: AgentRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLiveApprovals) => void,
+  ): ClientUnaryCall;
+  workSessionApprovals(
+    request: AgentRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLiveApprovals) => void,
+  ): ClientUnaryCall;
+  answerWorkSession(
+    request: WorkSessionOwnerAnswer,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  answerWorkSession(
+    request: WorkSessionOwnerAnswer,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: Empty) => void,
+  ): ClientUnaryCall;
+  answerWorkSession(
+    request: WorkSessionOwnerAnswer,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: Empty) => void,
   ): ClientUnaryCall;
   readTaskDocument(
     request: AgentTaskDocumentRequest,

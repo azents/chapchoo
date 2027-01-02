@@ -161,7 +161,7 @@ macro_rules! checked_generation {
 }
 
 mod inspect;
-pub use inspect::WorkSessionOverview;
+pub use inspect::{WorkCoordinationEvent, WorkSessionOverview};
 mod inbox;
 pub use inbox::{WorkInboxNotice, WorkInboxOutcome, WorkReport, WorkReportKind};
 mod instructions;
@@ -169,8 +169,10 @@ pub use instructions::{WorkInstruction, WorkInstructionDraft};
 mod recovery;
 pub use recovery::WorkRecoveryDraft;
 mod requests;
-mod stop;
-pub use requests::{WorkRequestObservation, WorkRequestOwnerScope};
+pub(in crate::conversations) mod stop;
+pub(super) mod timeline;
+pub use requests::{WorkOwnerLiveRequest, WorkRequestObservation, WorkRequestOwnerScope};
+pub use timeline::{WorkTimelineField, WorkTimelineItem, WorkTimelinePage, WorkTimelineRead};
 
 impl Store {
     /// Hold a capacity slot. This reservation alone grants no native action.
@@ -656,6 +658,7 @@ impl Store {
             .bind::<Binary, _>(&records)
             .execute(connection)
             .await?;
+            timeline::project_work_session_records!(connection, dialect, stored.session_id, display);
             if let Some(super::super::task_dispatch::CapturedInsertion::WorkInstruction { instruction, native: thread }) =
                 super::super::task_dispatch::CapturedInsertion::from_captured(&pair.raw)
                 && thread == native.as_str()

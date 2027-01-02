@@ -100,11 +100,33 @@ macro_rules! check_main_source {
     }};
 }
 
-mod executions;
+macro_rules! allow_main_delegation {
+    ($connection:expr, $dialect:expr, $agent:expr, $conversation:expr) => {{
+        let conversation = EntityId::from_dto(EntityKind::Conversation, $conversation)?;
+        let stopped = diesel::sql_query($dialect.query(
+            "SELECT stop.id FROM agent_all_work_stops request
+             JOIN conversation_stops stop ON stop.id=request.stop_id
+             JOIN conversation_native_state n ON n.conversation_id=stop.conversation_id
+               AND n.work_id=stop.work_id AND n.execution_id=stop.execution_id
+               AND n.source_snapshot=stop.source_snapshot AND n.native_session_id=stop.native_session_id
+             WHERE request.agent_id=? AND n.conversation_id=? LIMIT 1",
+        ))
+        .bind::<IdentitySql, _>($agent)
+        .bind::<IdentitySql, _>(conversation)
+        .get_result::<LockedTeam>($connection)
+        .await
+        .optional()?;
+        if stopped.is_some() { return Err(StoreError::InvalidTransition); }
+    }};
+}
+
+pub(super) mod executions;
 pub use executions::{
-    ReservedWorkSession, WorkInboxNotice, WorkInboxOutcome, WorkInstruction, WorkInstructionDraft,
-    WorkRecoveryDraft, WorkReport, WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope,
-    WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionTerminal,
+    ReservedWorkSession, WorkCoordinationEvent, WorkInboxNotice, WorkInboxOutcome, WorkInstruction,
+    WorkInstructionDraft, WorkOwnerLiveRequest, WorkRecoveryDraft, WorkReport, WorkReportKind,
+    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionOverview,
+    WorkSessionRoute, WorkSessionTerminal, WorkTimelineField, WorkTimelineItem, WorkTimelinePage,
+    WorkTimelineRead,
 };
 
 fn validate_assignment(
@@ -195,6 +217,7 @@ impl Store {
                 return Ok(original.session.into());
             }
 
+            allow_main_delegation!(connection, dialect, agent, main_conversation_id);
             diesel::sql_query(dialect.query(
                 "SELECT id FROM agent_tasks WHERE agent_id=? AND id=? AND state='ACTIVE'",
             ))
@@ -243,6 +266,7 @@ impl Store {
             .bind::<BigInt, _>(created_at)
             .get_result::<SessionRow>(connection)
             .await?;
+            executions::timeline::project_assignment!(connection, dialect, session_id);
             Ok(row.into())
         })
     }
@@ -293,6 +317,18 @@ impl Store {
         agent_id: &str,
         now: i64,
     ) -> Result<u32, StoreError> {
+        Ok(self
+            .work_session_limit_override(actor, agent_id, now)
+            .await?
+            .unwrap_or(DEFAULT_WORK_SESSION_LIMIT))
+    }
+
+    pub async fn work_session_limit_override<'a>(
+        &self,
+        actor: impl Into<OwnerAdmission<'a>>,
+        agent_id: &str,
+        now: i64,
+    ) -> Result<Option<u32>, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
         let authority = AgentTaskAuthority::Owner {
             actor: actor.into(),
@@ -307,9 +343,9 @@ impl Store {
             .get_result::<SessionLimit>(connection)
             .await
             .optional()?;
-            setting.map_or(Ok(DEFAULT_WORK_SESSION_LIMIT), |row| {
-                u32::try_from(row.maximum).map_err(|_| StoreError::Integrity)
-            })
+            setting
+                .map(|row| u32::try_from(row.maximum).map_err(|_| StoreError::Integrity))
+                .transpose()
         })
     }
 

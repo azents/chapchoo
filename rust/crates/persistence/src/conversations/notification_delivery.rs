@@ -11,9 +11,9 @@ pub(super) const MESSAGE_DELAY_MS: i64 = 5_000;
 pub(super) const MESSAGE_LIFETIME_MS: i64 = 60_000;
 
 const ENROLL: &str = "INSERT INTO notification_deliveries(
-    registration_id,generation,conversation_id,message_id,request_occurrence_id,due_at,expires_at
+    registration_id,generation,conversation_id,message_id,request_occurrence_id,work_request_id,due_at,expires_at
 )
-SELECT r.id,r.generation,c.id,?,?,?,?
+SELECT r.id,r.generation,c.id,?,?,?,?,?
 FROM conversations c
 JOIN agents a ON a.id=c.agent_id
 JOIN memberships m ON m.team_id=a.team_id AND m.user_id=a.owner_user_id
@@ -44,11 +44,12 @@ fn registration_for_update(dialect: Dialect, query: &str) -> String {
 }
 
 macro_rules! enroll {
-    ($connection:expr, $dialect:expr, $conversation:expr, $message:expr, $request:expr,
+    ($connection:expr, $dialect:expr, $conversation:expr, $message:expr, $request:expr, $work:expr,
      $due:expr, $expires:expr, $now:expr) => {{
         diesel::sql_query($crate::conversations::notification_delivery::enrollment_query($dialect))
             .bind::<Nullable<IdentitySql>, _>($message)
             .bind::<Nullable<Text>, _>($request)
+            .bind::<Nullable<Text>, _>($work)
             .bind::<BigInt, _>($due)
             .bind::<BigInt, _>($expires)
             .bind::<BigInt, _>($now)
@@ -71,6 +72,7 @@ macro_rules! enroll_message {
             $dialect,
             $conversation,
             Some($message),
+            None::<&str>,
             None::<&str>,
             now.saturating_add(MESSAGE_DELAY_MS),
             now.saturating_add(MESSAGE_LIFETIME_MS),
@@ -304,7 +306,7 @@ WHERE id=(
 AND NOT handing_off AND (claim_id IS NULL OR lease_until<=?)
 RETURNING id,registration_id,generation";
 
-const HANDOFF: &str = "SELECT d.conversation_id,d.message_id,d.request_occurrence_id,d.expires_at,r.owner_user_id,
+const HANDOFF: &str = "SELECT d.conversation_id,d.message_id,COALESCE(d.request_occurrence_id,d.work_request_id) AS request_occurrence_id,d.expires_at,r.owner_user_id,
       a.id AS agent_id,a.team_id,a.name AS agent_name,substr(b.body,1,320) AS preview,b.receipt_order,
       r.connection_id,r.choice_id,r.envelope_key,r.provider_registration
 FROM notification_deliveries d
@@ -320,6 +322,10 @@ LEFT JOIN conversation_messages b ON b.id=d.message_id AND b.conversation_id=c.i
 LEFT JOIN conversation_read_positions p ON p.conversation_id=c.id AND p.owner_user_id=r.owner_user_id
 LEFT JOIN conversation_requests live
   ON live.conversation_id=c.id AND live.occurrence_id=d.request_occurrence_id
+LEFT JOIN work_session_requests work ON work.notification_id=d.work_request_id
+LEFT JOIN work_session_executions worker ON worker.id=work.generation_id
+LEFT JOIN work_sessions ws ON ws.id=worker.session_id
+LEFT JOIN work_session_assignments wa ON wa.id=ws.assignment_id
 WHERE d.id=? AND d.claim_id=? AND d.registration_id=? AND d.generation=?
   AND NOT d.handing_off AND d.lease_until>? AND d.expires_at>? AND r.expires_at>?
   AND (r.session_id IS NULL OR (s.revoked_at IS NULL AND s.expires_at>?))
@@ -345,6 +351,16 @@ WHERE d.id=? AND d.claim_id=? AND d.registration_id=? AND d.generation=?
       AND NOT EXISTS (
         SELECT 1 FROM conversation_answers ans
         WHERE ans.conversation_id=c.id AND ans.responder_token=live.responder_token
+      )
+    )
+    OR (
+      wa.agent_id=a.id AND NOT work.closed AND work.answer IS NULL
+      AND work.request_kind='PERMISSION' AND work.deadline_at>?
+      AND worker.state='RUNNING' AND worker.stop_requested_at IS NULL AND worker.lease_until>?
+      AND EXISTS (
+        SELECT 1 FROM current_connector_executions ce
+        WHERE ce.computer_id=co.id AND ce.execution_id=worker.execution_id
+          AND (ce.local_agent_id IS NULL OR ce.local_agent_id=a.id)
       )
     )
   )";
@@ -659,6 +675,8 @@ impl Store {
                 .bind::<IdentitySql, _>(claim.claim_id)
                 .bind::<IdentitySql, _>(claim.registration_id)
                 .bind::<BigInt, _>(claim.generation)
+                .bind::<BigInt, _>(now)
+                .bind::<BigInt, _>(now)
                 .bind::<BigInt, _>(now)
                 .bind::<BigInt, _>(now)
                 .bind::<BigInt, _>(now)

@@ -46,6 +46,7 @@ service Conversations {
   rpc Fields(OwnerFieldsRequest) returns (RecordFields);
   rpc ReadField(OwnerFieldRead) returns (FieldChunk);
   rpc Stop(OwnerStopRequest) returns (StopReceipt);
+  rpc StopAllWork(OwnerAllStopRequest) returns (OptionalStopReceipt);
   rpc StopResult(OwnerStopResultRequest) returns (OptionalStopReceipt);
 }
 message OwnerConversationRequest { string agent_id = 1; }
@@ -553,6 +554,7 @@ message FieldChunk { bytes content = 1; uint32 offset = 2; int64 total_bytes = 3
 message OwnerStopRequest { string agent_id = 1; string conversation_id = 2; string request_id = 3; WorkTarget target = 4; }
 message OwnerStopResultRequest { string agent_id = 1; string conversation_id = 2; string request_id = 3; }
 enum StopState { STOP_STATE_UNSPECIFIED = 0; STOP_STATE_POSSIBLE_FORWARDING = 1; STOP_STATE_CANCEL_PUBLISHED = 2; STOP_STATE_REJECTED = 3; }
+message OwnerAllStopRequest { string agent_id = 1; string request_id = 2; }
 message StopReceipt { string id = 1; string conversation_id = 2; string request_id = 3; WorkTarget target = 4; StopState state = 5; }
 message OptionalStopReceipt { StopReceipt receipt = 1; }
 

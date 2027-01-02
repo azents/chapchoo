@@ -1,13 +1,129 @@
+import { OwnerAllStopRequest } from "@chapchoo/rpc-client/wire/conversations";
 import * as wire from "@chapchoo/rpc-client/wire/computers";
 
-export type TaskOperation = "list" | "get" | "document" | "activity";
+export type TaskOperation =
+  | "list"
+  | "get"
+  | "document"
+  | "activity"
+  | "work_list"
+  | "work_history"
+  | "work_field"
+  | "work_send"
+  | "work_stop"
+  | "work_stop_all"
+  | "work_get_limit"
+  | "work_set_limit"
+  | "work_approvals"
+  | "work_answer";
 
 export type TaskTransport = (
   operation: TaskOperation,
   payload: Uint8Array,
 ) => Promise<Uint8Array>;
 
+export interface WorkSessionClient {
+  list(input: wire.AgentTaskRequest): Promise<wire.WorkSessionList>;
+  history(
+    input: wire.WorkSessionTimelineRequest,
+  ): Promise<wire.WorkSessionTimeline>;
+  field(
+    input: wire.WorkSessionTimelineMore,
+  ): Promise<wire.WorkSessionTimelineField>;
+  instruct(
+    input: wire.WorkSessionOwnerInstruction,
+  ): Promise<wire.WorkSessionInstructionReceipt>;
+  stop(input: wire.WorkSessionOwnerStop): Promise<void>;
+  stopAll(input: OwnerAllStopRequest): Promise<void>;
+  getLimit(input: wire.AgentRequest): Promise<wire.WorkSessionLimitStatus>;
+  setLimit(
+    input: wire.WorkSessionOwnerLimit,
+  ): Promise<wire.WorkSessionLimitStatus>;
+  approvals(input: wire.AgentRequest): Promise<wire.WorkSessionLiveApprovals>;
+  answer(input: wire.WorkSessionOwnerAnswer): Promise<void>;
+}
+
+function workSessionClient(transport: TaskTransport): WorkSessionClient {
+  return {
+    async list(input) {
+      return wire.WorkSessionList.decode(
+        await transport(
+          "work_list",
+          wire.AgentTaskRequest.encode(input).finish(),
+        ),
+      );
+    },
+    async history(input) {
+      return wire.WorkSessionTimeline.decode(
+        await transport(
+          "work_history",
+          wire.WorkSessionTimelineRequest.encode(input).finish(),
+        ),
+      );
+    },
+    async field(input) {
+      return wire.WorkSessionTimelineField.decode(
+        await transport(
+          "work_field",
+          wire.WorkSessionTimelineMore.encode(input).finish(),
+        ),
+      );
+    },
+    async instruct(input) {
+      return wire.WorkSessionInstructionReceipt.decode(
+        await transport(
+          "work_send",
+          wire.WorkSessionOwnerInstruction.encode(input).finish(),
+        ),
+      );
+    },
+    async stop(input) {
+      await transport(
+        "work_stop",
+        wire.WorkSessionOwnerStop.encode(input).finish(),
+      );
+    },
+    async stopAll(input) {
+      await transport(
+        "work_stop_all",
+        OwnerAllStopRequest.encode(input).finish(),
+      );
+    },
+    async getLimit(input) {
+      return wire.WorkSessionLimitStatus.decode(
+        await transport(
+          "work_get_limit",
+          wire.AgentRequest.encode(input).finish(),
+        ),
+      );
+    },
+    async setLimit(input) {
+      return wire.WorkSessionLimitStatus.decode(
+        await transport(
+          "work_set_limit",
+          wire.WorkSessionOwnerLimit.encode(input).finish(),
+        ),
+      );
+    },
+    async approvals(input) {
+      return wire.WorkSessionLiveApprovals.decode(
+        await transport(
+          "work_approvals",
+          wire.AgentRequest.encode(input).finish(),
+        ),
+      );
+    },
+    async answer(input) {
+      await transport(
+        "work_answer",
+        wire.WorkSessionOwnerAnswer.encode(input).finish(),
+      );
+    },
+  };
+}
+
 export interface AgentTaskClient {
+  work?: WorkSessionClient;
   list(input: wire.AgentTaskPageRequest): Promise<wire.AgentTaskPage>;
   get(input: wire.AgentTaskRequest): Promise<wire.AgentTaskDetail>;
   document(
@@ -25,6 +141,7 @@ export interface AgentTaskSnapshot {
 
 export function agentTaskClient(transport: TaskTransport): AgentTaskClient {
   return {
+    work: workSessionClient(transport),
     async list(input) {
       return wire.AgentTaskPage.decode(
         await transport(

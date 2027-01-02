@@ -670,7 +670,7 @@ impl Store {
                 .execute(connection).await?;
             if let Some(deadline) = deadline {
                 super::notification_delivery::enroll!(
-                    connection, dialect, id, None::<EntityId>, Some(request.occurrence.occurrence().as_str()),
+                    connection, dialect, id, None::<EntityId>, Some(request.occurrence.occurrence().as_str()), None::<&str>,
                     database_time, deadline, database_time
                 );
             }

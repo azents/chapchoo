@@ -126,6 +126,26 @@ impl Store {
                 return Ok(existing.id.to_dto(EntityKind::WorkSessionInstruction));
             }
 
+            if let Author::Agent(route) = writer {
+                allow_main_delegation!(connection, dialect, agent, route.main_conversation_id);
+            }
+            let writable = diesel::sql_query(dialect.query(
+                "SELECT ((t.state='ACTIVE' OR COALESCE(e.state='RUNNING',FALSE)) AND (e.id IS NULL
+                         OR (e.state IN ('RESERVED','STARTING','RUNNING') AND e.stop_requested_at IS NULL)
+                         OR (e.state IN ('FINISHED','FAILED','STOPPED') AND e.thread_id IS NOT NULL))) AS ready
+                 FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                 JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
+                 LEFT JOIN work_session_executions e ON e.id=(
+                   SELECT w.id FROM work_session_executions w WHERE w.session_id=s.id
+                   ORDER BY w.lease_until DESC,w.id DESC LIMIT 1
+                 )
+                 WHERE s.id=?",
+            ))
+            .bind::<IdentitySql, _>(session)
+            .get_result::<crate::conversations::authority::InputReadiness>(connection)
+            .await?;
+            if !writable.ready { return Err(StoreError::InvalidTransition); }
+
             let now = crate::directory::database_now!(connection, dialect);
             let instruction = EntityId::generate(now)?;
             diesel::sql_query(dialect.query(
@@ -140,6 +160,8 @@ impl Store {
             .bind::<BigInt, _>(now)
             .execute(connection)
             .await?;
+            super::timeline::append_timeline_entry!(connection, dialect, session, author,
+                instruction.to_dto(EntityKind::WorkSessionInstruction), Some(instruction));
             diesel::sql_query(dialect.query("UPDATE work_sessions SET starts_stopped_at=NULL WHERE id=?"))
                 .bind::<IdentitySql, _>(session)
                 .execute(connection)

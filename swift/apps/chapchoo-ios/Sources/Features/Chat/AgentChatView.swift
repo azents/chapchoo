@@ -196,17 +196,22 @@ struct AgentChatView: View {
       }) == true
   }
 
-  var body: some View {
+  private func conversationContent(
+    approvals: [WorkSessionApproval], select: @escaping (WorkSessionApproval) -> Void
+  ) -> some View {
     Group {
-      if showsEmptyConversation {
+      if showsEmptyConversation && approvals.isEmpty {
         emptyConversation
           .padding(.top, headerHeight)
           .padding(.bottom, composerHeight)
       } else {
         // End the scroll view above the safe-area boundary. Otherwise SwiftUI
         // can extend the scroll view under the keyboard and add a second inset.
-        transcript(bottomInset: max(0, composerHeight - composerBottomSpacing))
-          .padding(.bottom, composerBottomSpacing)
+        transcript(
+          bottomInset: max(0, composerHeight - composerBottomSpacing),
+          approvals: approvals, select: select
+        )
+        .padding(.bottom, composerBottomSpacing)
       }
     }
     .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
@@ -270,6 +275,7 @@ struct AgentChatView: View {
         do {
           let snapshot = try await active.chatSnapshot(model.agent)
           guard snapshot.capture.conversationID == notification.conversationId else { return }
+          guard !notification.sourceId.hasPrefix("work-") else { return }
           let current = try await active.liveQuestions(snapshot)
           try Task.checkCancellation()
           if let request = current.first(where: { $0.occurrenceID == notification.sourceId }),
@@ -321,79 +327,107 @@ struct AgentChatView: View {
       voice.end()
       model.stopForeground()
     }
-    .sheet(isPresented: $details) {
-      Group {
-        if let snapshot = model.current {
-          AgentDetailsView(
-            active: active, initial: snapshot
-          ) {
-            didRefreshAgent()
-            Task { await model.refreshStatus() }
-          }
-        }
-      }
-      .chapchooSheet()
+  }
+
+  var body: some View {
+    let pending = notification.flatMap { visit -> OpenedNotification? in
+      let target = visit.target
+      guard target.stillDeliverable, target.sourceId.hasPrefix("work-") else { return nil }
+      return visit
     }
-    .sheet(isPresented: $taskHistory) {
-      if let snapshot = model.current {
-        ChatFullHistoryView(active: active, snapshot: snapshot)
-          .chapchooSheet()
+    return WorkSessionApprovals(
+      active: active, agentID: model.agent.id,
+      notificationID: pending?.target.sourceId,
+      notificationResolved: { opened in
+        if let pending { finishNotification(pending.id, opened) }
+      },
+      content: { approvals, select in
+        presentedConversation(approvals: approvals, select: select)
       }
-    }
-    .sheet(isPresented: $settings) {
-      Group {
-        if let snapshot = model.current { ChatSettingsView(active: active, snapshot: snapshot) }
-      }
-      .chapchooSheet()
-    }
-    .sheet(isPresented: $activity, onDismiss: openTaskChatAfterDismissal) {
-      Group {
-        if let snapshot = model.current {
-          ChatWorkView(
-            active: active, snapshot: snapshot,
-            stop: model.canStop ? { model.stop() } : nil,
-            openTaskChat: { taskChatReference = $0 }
-          ) {
-            didRefreshAgent()
-            Task { await model.refreshStatus() }
-          }
-          .id(snapshot.capture.snapshotID)
-        }
-      }
-      .chapchooSheet()
-    }
-    .sheet(item: $question) { request in
-      ChatQuestionView(
-        question: request, busy: model.working, failure: model.operationError,
-        canRespond: model.connected && !model.activityReadFailed
-          && model.questions.contains { $0.id == request.id }
-      ) { answer in
-        model.answer(answer, to: request) { question = nil }
-      }
-      .chapchooSheet()
-    }
-    .sheet(item: $model.original) { file in ChatOriginalView(original: file) }
-    .fileImporter(
-      isPresented: presents(.file), allowedContentTypes: [.item], allowsMultipleSelection: true
-    ) { result in
-      do {
-        let urls = try result.get()
-        fileError = nil
-        model.upload(urls.map(AttachmentSelection.file))
-      } catch {
-        fileError = ClientModel.message(error)
-      }
-    }
-    .photosPicker(
-      isPresented: presents(.photo), selection: $photos,
-      maxSelectionCount: max(1, ChatUpload.selectionLimit - model.uploads.count),
-      selectionBehavior: .ordered, matching: .images
     )
-    .onChange(of: photos) { _, selection in
-      guard !selection.isEmpty else { return }
-      photos = []
+  }
+
+  private func presentedConversation(
+    approvals: [WorkSessionApproval], select: @escaping (WorkSessionApproval) -> Void
+  ) -> some View {
+    conversationContent(approvals: approvals, select: select)
+      .sheet(isPresented: $details) {
+        Group {
+          if let snapshot = model.current {
+            AgentDetailsView(
+              active: active, initial: snapshot
+            ) {
+              didRefreshAgent()
+              Task { await model.refreshStatus() }
+            }
+          }
+        }
+        .chapchooSheet()
+      }
+      .sheet(isPresented: $taskHistory) {
+        if let snapshot = model.current {
+          ChatFullHistoryView(active: active, snapshot: snapshot)
+            .chapchooSheet()
+        }
+      }
+      .sheet(isPresented: $settings) {
+        Group {
+          if let snapshot = model.current { ChatSettingsView(active: active, snapshot: snapshot) }
+        }
+        .chapchooSheet()
+      }
+      .sheet(isPresented: $activity, onDismiss: openTaskChatAfterDismissal) {
+        Group {
+          if let snapshot = model.current {
+            ChatWorkView(
+              active: active, snapshot: snapshot,
+              stop: model.canStop ? { model.stop() } : nil,
+              openTaskChat: { taskChatReference = $0 }
+            ) {
+              didRefreshAgent()
+              Task { await model.refreshStatus() }
+            }
+            .id(snapshot.capture.snapshotID)
+          }
+        }
+        .chapchooSheet()
+      }
+      .sheet(item: $question) { request in
+        ChatQuestionView(
+          question: request, busy: model.working, failure: model.operationError,
+          canRespond: model.connected && !model.activityReadFailed
+            && model.questions.contains { $0.id == request.id }
+        ) { answer in
+          model.answer(answer, to: request) { question = nil }
+        }
+        .chapchooSheet()
+      }
+      .sheet(item: $model.original) { file in ChatOriginalView(original: file) }
+      .fileImporter(
+        isPresented: presents(.file), allowedContentTypes: [.item], allowsMultipleSelection: true
+      ) { result in
+        importFiles(result)
+      }
+      .photosPicker(
+        isPresented: presents(.photo), selection: $photos,
+        maxSelectionCount: max(1, ChatUpload.selectionLimit - model.uploads.count),
+        selectionBehavior: .ordered, matching: .images
+      )
+      .onChange(of: photos) { _, selection in
+        guard !selection.isEmpty else { return }
+        photos = []
+        fileError = nil
+        model.upload(selection.map(AttachmentSelection.photo))
+      }
+  }
+
+  private func importFiles(_ result: Result<[URL], any Error>) {
+    switch result {
+    case .success(let urls):
       fileError = nil
-      model.upload(selection.map(AttachmentSelection.photo))
+      model.upload(urls.map(AttachmentSelection.file))
+    case .failure(let error):
+      fileError = ClientModel.message(error)
     }
   }
 
@@ -540,7 +574,10 @@ struct AgentChatView: View {
       .accessibilityHidden(true)
   }
 
-  private func transcript(bottomInset: CGFloat) -> some View {
+  private func transcript(
+    bottomInset: CGFloat, approvals: [WorkSessionApproval],
+    select: @escaping (WorkSessionApproval) -> Void
+  ) -> some View {
     let previous = previousHead
     return ScrollView {
       // Keep scroll targets full width. The inset belongs inside each target.
@@ -596,6 +633,10 @@ struct AgentChatView: View {
             .disabled(!model.connected || model.activityReadFailed || model.working)
             .chatColumn(alignment: .leading)
             .transcriptArrival(previous?.questions.contains(item.id) == false)
+        }
+        ForEach(approvals) { request in
+          WorkSessionApprovalButton(request: request) { select(request) }
+            .chatColumn(alignment: .leading)
         }
       }
       .scrollTargetLayout()

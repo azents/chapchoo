@@ -71,12 +71,12 @@ impl ConversationStopService {
         self.accept_for(
             StopActor::Session(actor),
             agent_id,
-            conversation_id,
             request_id,
-            target,
+            Some((conversation_id, target)),
             clock,
         )
-        .await
+        .await?
+        .ok_or_else(|| ServiceError::domain(crate::DomainReason::InvalidInput))
     }
     pub async fn accept_local(
         &self,
@@ -90,43 +90,79 @@ impl ConversationStopService {
         self.accept_for(
             StopActor::Local(owner),
             agent_id,
-            conversation_id,
             request_id,
-            target,
+            Some((conversation_id, target)),
             clock,
         )
-        .await
+        .await?
+        .ok_or_else(|| ServiceError::domain(crate::DomainReason::InvalidInput))
+    }
+    pub async fn accept_all(
+        &self,
+        actor: SecretDigest,
+        agent_id: String,
+        request_id: String,
+        clock: crate::AcceptanceTime,
+    ) -> Result<Option<ConversationStopReceipt>, ServiceError> {
+        self.accept_for(StopActor::Session(actor), agent_id, request_id, None, clock)
+            .await
+    }
+    pub async fn accept_local_all(
+        &self,
+        owner: LocalOwner,
+        agent_id: String,
+        request_id: String,
+        clock: crate::AcceptanceTime,
+    ) -> Result<Option<ConversationStopReceipt>, ServiceError> {
+        self.accept_for(StopActor::Local(owner), agent_id, request_id, None, clock)
+            .await
     }
     async fn accept_for(
         &self,
         actor: StopActor,
         agent_id: String,
-        conversation_id: String,
         request_id: String,
-        target: ConversationWorkTarget,
+        main: Option<(String, ConversationWorkTarget)>,
         clock: crate::AcceptanceTime,
-    ) -> Result<ConversationStopReceipt, ServiceError> {
+    ) -> Result<Option<ConversationStopReceipt>, ServiceError> {
         let store = self.store.clone();
         let processor = self.processor.clone();
         self.work
             .run(1, move |owner, sender| async move {
-                let result: Result<ConversationStopAdmission, ServiceError> = async {
-                    Ok(store
-                        .accept_conversation_stop(
-                            actor.admission(),
-                            &AcceptConversationStop {
-                                agent_id: &agent_id,
-                                conversation_id: &conversation_id,
-                                request_id: &request_id,
-                                target: &target,
-                            },
-                            clock.now()?,
-                        )
-                        .await?)
+                let result: Result<Option<ConversationStopAdmission>, ServiceError> = async {
+                    let now = clock.now()?;
+                    match main {
+                        Some((conversation_id, target)) => Ok(Some(
+                            store
+                                .accept_conversation_stop(
+                                    actor.admission(),
+                                    &AcceptConversationStop {
+                                        agent_id: &agent_id,
+                                        conversation_id: &conversation_id,
+                                        request_id: &request_id,
+                                        target: &target,
+                                    },
+                                    now,
+                                )
+                                .await?,
+                        )),
+                        None => Ok(store
+                            .accept_agent_all_work_stop(
+                                actor.admission(),
+                                &agent_id,
+                                &request_id,
+                                now,
+                            )
+                            .await?),
+                    }
                 }
                 .await;
                 let accepted = match result {
-                    Ok(accepted) => accepted,
+                    Ok(Some(accepted)) => accepted,
+                    Ok(None) => {
+                        let _ = sender.send(Ok(None));
+                        return Ok(());
+                    }
                     Err(error) => {
                         return match sender.send(Err(error)) {
                             Err(Err(error)) => Err(error),
@@ -136,13 +172,13 @@ impl ConversationStopService {
                 };
                 let receipt = match accepted {
                     ConversationStopAdmission::Existing(receipt) => {
-                        let _ = sender.send(Ok(receipt));
+                        let _ = sender.send(Ok(Some(receipt)));
                         return Ok(());
                     }
                     ConversationStopAdmission::Accepted(receipt) => receipt,
                 };
                 owner.mark(&receipt.id);
-                let _ = sender.send(Ok(receipt.clone()));
+                let _ = sender.send(Ok(Some(receipt.clone())));
                 processor
                     .stop(AcceptedConversationStop {
                         actor,

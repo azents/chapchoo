@@ -384,8 +384,17 @@ impl ConversationControlProcessor {
                             .conversation
                             .queued_latest_system_prompt(&authority)
                             .await?;
+                        agent = self.conversation.queued_agent(&authority).await?;
+                        let Some(route) = self.resolve_agent_route(&agent).await? else {
+                            return Ok(());
+                        };
+                        if input.epoch == OwnerInputEpoch::Independent
+                            && route.input_epoch != input.epoch
+                        {
+                            return Ok(());
+                        }
                         let catalog =
-                            chapchoo_service::ConversationToolBackend::catalog_definition()?;
+                            chapchoo_service::ConversationToolBackend::catalog_definition_with_delegation(route.work_sessions)?;
                         if evidence.as_ref().is_none_or(|evidence| {
                             evidence.operation_id != effective_operation
                                 || evidence.conversation_id != input.receipt.conversation_id
@@ -412,15 +421,6 @@ impl ConversationControlProcessor {
                             }
                             tokio::time::sleep(Duration::from_millis(200)).await;
                             continue;
-                        }
-                        agent = self.conversation.queued_agent(&authority).await?;
-                        let Some(route) = self.resolve_agent_route(&agent).await? else {
-                            return Ok(());
-                        };
-                        if input.epoch == OwnerInputEpoch::Independent
-                            && route.input_epoch != input.epoch
-                        {
-                            return Ok(());
                         }
                         let operation = ConversationOperationForwarding {
                             agent_id: &authority.agent_id,
@@ -575,7 +575,10 @@ impl ConversationControlProcessor {
         deadline: Instant,
     ) -> Result<(), ServiceError> {
         let result = async {
-            let catalog = chapchoo_service::ConversationToolBackend::catalog_definition()?;
+            let catalog =
+                chapchoo_service::ConversationToolBackend::catalog_definition_with_delegation(
+                    route.work_sessions,
+                )?;
             loop {
                 if Instant::now() >= deadline || !self.admission.load(Ordering::Acquire) {
                     return Err(ServiceError::domain(DomainReason::InvalidTransition));

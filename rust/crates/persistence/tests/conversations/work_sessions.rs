@@ -1,9 +1,11 @@
 use super::*;
 use chapchoo_persistence::{
-    AgentTaskCommand, AgentTaskContent, ConversationRequestKind, DEFAULT_WORK_SESSION_LIMIT,
-    TaskOwnerScope, WorkInboxOutcome, WorkInstructionDraft, WorkRecoveryDraft, WorkReport,
-    WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
-    WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionTerminal,
+    AgentTaskCommand, AgentTaskContent, ConversationFieldChange, ConversationFieldUpdate,
+    ConversationRecordField, ConversationRecordKind, ConversationRecordUpdate,
+    ConversationRequestKind, DEFAULT_WORK_SESSION_LIMIT, TaskOwnerScope, WorkInboxOutcome,
+    WorkInstructionDraft, WorkRecoveryDraft, WorkReport, WorkReportKind, WorkRequestObservation,
+    WorkRequestOwnerScope, WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionRoute,
+    WorkSessionTerminal, WorkTimelineRead,
 };
 
 async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
@@ -237,12 +239,67 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         Err(StoreError::InvalidTransition)
     ));
     let original = captured_piece(1, "first", b"private coordination")?;
+    let large_tool_output = vec![b'x'; 6_000];
+    let first_display = [ConversationRecordUpdate {
+        kind: ConversationRecordKind::Tool,
+        native_id: "tool-fixture".to_owned(),
+        fields: vec![ConversationFieldUpdate {
+            field: ConversationRecordField::ToolOutput,
+            change: ConversationFieldChange::Replace(large_tool_output.clone()),
+        }],
+    }];
     store
-        .append_work_session_capture(route(), generation, &thread, &original, &[])
+        .append_work_session_capture(route(), generation, &thread, &original, &first_display)
         .await?;
     store
-        .append_work_session_capture(route(), generation, &thread, &original, &[])
+        .append_work_session_capture(route(), generation, &thread, &original, &first_display)
         .await?;
+    let timeline = WorkTimelineRead {
+        task: scope(),
+        session: &reservation.id,
+        before: None,
+        limit: 1,
+    };
+    let latest = store
+        .work_session_timeline(&owner, &timeline, fixture.now)
+        .await?;
+    assert_eq!(latest.items.len(), 1);
+    let tool = &latest.items[0];
+    assert_eq!(tool.kind, "TOOL");
+    assert_eq!(tool.fields[0].body.len(), 4096);
+    let tail = store
+        .work_session_timeline_field(
+            &owner,
+            &timeline,
+            tool.ordinal,
+            "TOOL_OUTPUT",
+            4096,
+            fixture.now,
+        )
+        .await?;
+    assert_eq!(tail.body, large_tool_output[4096..]);
+    let prior = store
+        .work_session_timeline(
+            &owner,
+            &WorkTimelineRead {
+                before: latest.next_before,
+                task: scope(),
+                ..timeline
+            },
+            fixture.now,
+        )
+        .await?;
+    assert_eq!(prior.items[0].kind, "ASSIGNMENT");
+    assert_eq!(
+        prior.items[0].instruction_text.as_deref(),
+        Some("Trace the delivery worker\n\nCompare the stored receipt.")
+    );
+    assert!(matches!(
+        store
+            .work_session_timeline(&stranger, &timeline, fixture.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
     assert!(matches!(
         store
             .append_work_session_capture(
@@ -280,6 +337,11 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             },
         )
         .await?;
+    let current_route = store
+        .resolve_connector_route(&fixture.agent.computer.id)
+        .await?
+        .ok_or("Missing capable Connector")?;
+    assert!(current_route.work_sessions);
     let current_source = ConnectorSource {
         connection_id: &replacement.owner.connection_id,
         ..source
@@ -335,10 +397,33 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         WorkSessionLaunchAdmission::AlreadyAdmitted
     );
     let route = current;
+    let registration = store
+        .bind_notification_registration(
+            chapchoo_persistence::NotificationConnection::Hosted(&owner),
+            &chapchoo_persistence::BindNotificationRegistration {
+                installation_id: "work-approval-fixture",
+                previous: None,
+                transport: chapchoo_persistence::NotificationTransport::Local,
+                choice_id: "local",
+                envelope_key: None,
+                provider_registration: None,
+                expires_at: fixture.now + 60_000,
+            },
+        )
+        .await?;
     let approval_frame = captured_piece(3, "permission", b"original permission event")?;
     store
         .append_work_session_capture(route(), generation, &thread, &approval_frame, &[])
         .await?;
+    assert!(
+        store
+            .claim_local_notification(
+                chapchoo_persistence::NotificationConnection::Hosted(&owner),
+                &registration,
+            )
+            .await?
+            .is_none()
+    );
     let request = WorkRequestObservation {
         responder: "original-responder",
         occurrence: &approval_frame.position,
@@ -352,6 +437,34 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await?
             .is_none()
     );
+    let live = store
+        .list_owner_work_requests(&owner, agent, fixture.now)
+        .await?;
+    assert_eq!(live.len(), 1);
+    assert!(
+        live[0]
+            .notification_id
+            .as_deref()
+            .is_some_and(|value| value.starts_with("work-"))
+    );
+    let delivery = store
+        .claim_local_notification(
+            chapchoo_persistence::NotificationConnection::Hosted(&owner),
+            &registration,
+        )
+        .await?
+        .ok_or("Missing scoped permission delivery")?;
+    let handed_off = store
+        .begin_notification_handoff(&delivery)
+        .await?
+        .ok_or("Live permission was suppressed")?;
+    assert!(matches!(handed_off.event,
+        chapchoo_persistence::NotificationEvent::Permission { occurrence_id }
+        if Some(occurrence_id.as_str()) == live[0].notification_id.as_deref()));
+    assert!(handed_off.receipt_order.is_none());
+    store
+        .finish_notification(&delivery, chapchoo_persistence::NotificationResult::Retire)
+        .await?;
     let answer_scope = WorkRequestOwnerScope {
         task: scope(),
         session: &reservation.id,
@@ -436,6 +549,21 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             )
             .await,
         Err(StoreError::Conflict)
+    ));
+
+    let coordination = store
+        .owner_work_coordination(&owner, &scope(), fixture.now)
+        .await?;
+    assert!(
+        coordination
+            .iter()
+            .any(|event| event.event_id() == accepted && event.kind == "PROGRESS")
+    );
+    assert!(matches!(
+        store
+            .owner_work_coordination(&stranger, &scope(), fixture.now)
+            .await,
+        Err(StoreError::NotFound)
     ));
 
     let agent_text = ConversationText::parse("Inspect the later test".into())?;
@@ -616,6 +744,56 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await,
         Err(StoreError::InvalidTransition)
     ));
+    let queued = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "stop-fixture",
+            WorkSessionAssignment {
+                title: "Queued work",
+                goal: "Check output",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    assert!(
+        store
+            .accept_agent_all_work_stop(&owner, agent, "stop-all-fixture", fixture.now)
+            .await?
+            .is_none()
+    );
+    let sessions = store
+        .list_owner_work_sessions(&owner, &scope(), fixture.now)
+        .await?;
+    assert!(
+        sessions
+            .iter()
+            .any(|session| session.id == queued.id && session.state == "STOPPED")
+    );
+    let later = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "later-independent-fixture",
+            WorkSessionAssignment {
+                title: "Later work",
+                goal: "Check output",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    store
+        .accept_agent_all_work_stop(&owner, agent, "stop-all-fixture", fixture.now)
+        .await?;
+    let reserved = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Independent work was stopped")?;
+    assert_eq!(reserved.id, later.id);
     store
         .stop_all_work_sessions(&owner, agent, fixture.now)
         .await?;

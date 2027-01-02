@@ -476,6 +476,11 @@ export function DesktopChat({
   };
   const notificationCopy = nativeNotificationCopy(locale);
   const [replyToResend, setReplyToResend] = useState<string>();
+  const workApproval =
+    notification?.conversationId === conversationId &&
+    notification?.permissionId?.startsWith("work-")
+      ? notification.permissionId
+      : undefined;
   const nativeNotification = useNativeNotification({
     host: scope,
     agentId: agent.id,
@@ -484,7 +489,7 @@ export function DesktopChat({
     ready: reader.read === "ready" && messages.read === "ready",
     activityReady: reader.currentActivity,
     writable: canSend,
-    notification,
+    notification: workApproval ? undefined : notification,
     clear: clearNotification,
     region: messages.region,
     records: region.records,
@@ -1087,6 +1092,11 @@ export function DesktopChat({
         copy={copy}
         locale={locale}
         notifications={notifications}
+        workApprovalNotification={
+          workApproval && notification?.conversationId === conversationId
+            ? { id: workApproval, handled: clearNotification }
+            : undefined
+        }
         basePath=""
         detailLink={{ href: `#${agent.handle}`, onClick: openDetails }}
         attachmentAccess={

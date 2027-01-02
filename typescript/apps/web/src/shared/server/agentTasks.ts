@@ -1,5 +1,6 @@
 import "server-only";
 import * as Wire from "@chapchoo/rpc-client/wire/computers";
+import { OwnerAllStopRequest } from "@chapchoo/rpc-client/wire/conversations";
 import { attempt } from "@chapchoo/web-core/boundary";
 import { call } from "@chapchoo/web-core/rpc";
 import { z } from "zod";
@@ -10,7 +11,22 @@ export const agentTasksRouter = router({
     .input(
       z
         .object({
-          operation: z.enum(["list", "get", "document", "activity"]),
+          operation: z.enum([
+            "list",
+            "get",
+            "document",
+            "activity",
+            "work_list",
+            "work_history",
+            "work_field",
+            "work_send",
+            "work_stop",
+            "work_stop_all",
+            "work_get_limit",
+            "work_set_limit",
+            "work_approvals",
+            "work_answer",
+          ]),
           payload: z.array(z.number().int().min(0).max(255)).max(65_536),
         })
         .strict(),
@@ -56,6 +72,99 @@ export const agentTasksRouter = router({
               return Array.from(
                 Wire.AgentTaskActivity.encode(response).finish(),
               );
+            }
+            case "work_list": {
+              const response = await call(
+                agents.listWorkSessions.bind(agents),
+                Wire.AgentTaskRequest.decode(bytes),
+                token,
+              );
+              return Array.from(Wire.WorkSessionList.encode(response).finish());
+            }
+            case "work_history": {
+              const response = await call(
+                agents.workSessionHistory.bind(agents),
+                Wire.WorkSessionTimelineRequest.decode(bytes),
+                token,
+              );
+              return Array.from(
+                Wire.WorkSessionTimeline.encode(response).finish(),
+              );
+            }
+            case "work_field": {
+              const response = await call(
+                agents.readWorkSessionField.bind(agents),
+                Wire.WorkSessionTimelineMore.decode(bytes),
+                token,
+              );
+              return Array.from(
+                Wire.WorkSessionTimelineField.encode(response).finish(),
+              );
+            }
+            case "work_send": {
+              const response = await call(
+                agents.instructWorkSession.bind(agents),
+                Wire.WorkSessionOwnerInstruction.decode(bytes),
+                token,
+              );
+              return Array.from(
+                Wire.WorkSessionInstructionReceipt.encode(response).finish(),
+              );
+            }
+            case "work_stop_all": {
+              const api = ctx.backend.conversations;
+              await call(
+                api.stopAllWork.bind(api),
+                OwnerAllStopRequest.decode(bytes),
+                token,
+              );
+              return [];
+            }
+            case "work_stop": {
+              await call(
+                agents.stopWorkSession.bind(agents),
+                Wire.WorkSessionOwnerStop.decode(bytes),
+                token,
+              );
+              return [];
+            }
+            case "work_get_limit": {
+              const response = await call(
+                agents.getWorkSessionLimit.bind(agents),
+                Wire.AgentRequest.decode(bytes),
+                token,
+              );
+              return Array.from(
+                Wire.WorkSessionLimitStatus.encode(response).finish(),
+              );
+            }
+            case "work_set_limit": {
+              const response = await call(
+                agents.setWorkSessionLimit.bind(agents),
+                Wire.WorkSessionOwnerLimit.decode(bytes),
+                token,
+              );
+              return Array.from(
+                Wire.WorkSessionLimitStatus.encode(response).finish(),
+              );
+            }
+            case "work_approvals": {
+              const response = await call(
+                agents.workSessionApprovals.bind(agents),
+                Wire.AgentRequest.decode(bytes),
+                token,
+              );
+              return Array.from(
+                Wire.WorkSessionLiveApprovals.encode(response).finish(),
+              );
+            }
+            case "work_answer": {
+              await call(
+                agents.answerWorkSession.bind(agents),
+                Wire.WorkSessionOwnerAnswer.decode(bytes),
+                token,
+              );
+              return [];
             }
           }
         }),

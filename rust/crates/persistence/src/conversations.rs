@@ -80,11 +80,12 @@ pub use waiting::{
     ConversationInputWake, QueuedInputCursor, QueuedInputEntry,
 };
 pub use work_sessions::{
-    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkInboxNotice, WorkInboxOutcome,
-    WorkInstruction, WorkInstructionDraft, WorkRecoveryDraft, WorkReport, WorkReportKind,
-    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
-    WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionSummary,
-    WorkSessionTerminal,
+    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkCoordinationEvent, WorkInboxNotice,
+    WorkInboxOutcome, WorkInstruction, WorkInstructionDraft, WorkOwnerLiveRequest,
+    WorkRecoveryDraft, WorkReport, WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope,
+    WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute,
+    WorkSessionSummary, WorkSessionTerminal, WorkTimelineField, WorkTimelineItem, WorkTimelinePage,
+    WorkTimelineRead,
 };
 
 use crate::{

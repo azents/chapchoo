@@ -356,6 +356,8 @@ struct ConnectorRouteRow {
     expires_at: i64,
     #[diesel(sql_type = diesel::sql_types::Bool)]
     independent_input: bool,
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    work_sessions: bool,
 }
 impl ConnectorRouteRow {
     fn route(self) -> ComponentRoute {
@@ -962,6 +964,7 @@ impl Store {
             } else {
                 crate::OwnerInputEpoch::Legacy
             };
+            let work_sessions = route.work_sessions;
             let route = route.route();
             let control = diesel::sql_query(dialect.query(control_query(dialect, false)))
                 .bind::<IdentitySql, _>(EntityId::from_dto(
@@ -995,6 +998,7 @@ impl Store {
                 component: route,
                 control,
                 input_epoch,
+                work_sessions,
             }))
         })
     }

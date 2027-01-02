@@ -1,6 +1,7 @@
 //! Typed Client projections for private Agent responsibilities.
 
 use super::*;
+mod work_sessions;
 use chapchoo_service::OwnerAdmission;
 use chapchoo_service::{AgentTaskState, AgentTaskSummary};
 

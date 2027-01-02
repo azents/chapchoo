@@ -1,0 +1,59 @@
+.item {
+  display: grid;
+  gap: var(--mantine-spacing-xs);
+  overflow-wrap: anywhere;
+}
+
+.item[data-author="OWNER"] {
+  align-self: flex-end;
+  max-width: 85%;
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--mantine-color-default-hover);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+}
+
+.tool {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+}
+
+.tool summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.tool pre {
+  white-space: pre-wrap;
+}
+
+.compose {
+  position: sticky;
+  bottom: 0;
+  background: var(--mantine-color-body);
+  padding-block: var(--mantine-spacing-sm);
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+}
+
+.compose button {
+  justify-self: end;
+}
+
+.sessionRow {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  width: 100%;
+}
+
+.sessionRow:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -1019,6 +1019,11 @@ export interface OwnerStopResultRequest {
   requestId: string;
 }
 
+export interface OwnerAllStopRequest {
+  agentId: string;
+  requestId: string;
+}
+
 export interface StopReceipt {
   id: string;
   conversationId: string;
@@ -11671,6 +11676,73 @@ export const OwnerStopResultRequest: MessageFns<OwnerStopResultRequest> = {
     const message = createBaseOwnerStopResultRequest();
     message.agentId = object.agentId ?? "";
     message.conversationId = object.conversationId ?? "";
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseOwnerAllStopRequest(): OwnerAllStopRequest {
+  return { agentId: "", requestId: "" };
+}
+
+export const OwnerAllStopRequest: MessageFns<OwnerAllStopRequest> = {
+  encode(message: OwnerAllStopRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.agentId !== "") {
+      writer.uint32(10).string(message.agentId);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(18).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OwnerAllStopRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseOwnerAllStopRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.agentId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<OwnerAllStopRequest>, I>>(base?: I): OwnerAllStopRequest {
+    return OwnerAllStopRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OwnerAllStopRequest>, I>>(object: I): OwnerAllStopRequest {
+    const message = createBaseOwnerAllStopRequest();
+    message.agentId = object.agentId ?? "";
     message.requestId = object.requestId ?? "";
     return message;
   },
@@ -23016,6 +23088,15 @@ export const ConversationsService = {
     responseSerialize: (value: StopReceipt): Buffer => Buffer.from(StopReceipt.encode(value).finish()),
     responseDeserialize: (value: Buffer): StopReceipt => StopReceipt.decode(value),
   },
+  stopAllWork: {
+    path: "/chapchoo.conversations.Conversations/StopAllWork" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: OwnerAllStopRequest): Buffer => Buffer.from(OwnerAllStopRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): OwnerAllStopRequest => OwnerAllStopRequest.decode(value),
+    responseSerialize: (value: OptionalStopReceipt): Buffer => Buffer.from(OptionalStopReceipt.encode(value).finish()),
+    responseDeserialize: (value: Buffer): OptionalStopReceipt => OptionalStopReceipt.decode(value),
+  },
   stopResult: {
     path: "/chapchoo.conversations.Conversations/StopResult" as const,
     requestStream: false as const,
@@ -23072,6 +23153,7 @@ export interface ConversationsServer extends UntypedServiceImplementation {
   fields: handleUnaryCall<OwnerFieldsRequest, RecordFields>;
   readField: handleUnaryCall<OwnerFieldRead, FieldChunk>;
   stop: handleUnaryCall<OwnerStopRequest, StopReceipt>;
+  stopAllWork: handleUnaryCall<OwnerAllStopRequest, OptionalStopReceipt>;
   stopResult: handleUnaryCall<OwnerStopResultRequest, OptionalStopReceipt>;
 }
 
@@ -23672,6 +23754,21 @@ export interface ConversationsClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: StopReceipt) => void,
+  ): ClientUnaryCall;
+  stopAllWork(
+    request: OwnerAllStopRequest,
+    callback: (error: ServiceError | null, response: OptionalStopReceipt) => void,
+  ): ClientUnaryCall;
+  stopAllWork(
+    request: OwnerAllStopRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: OptionalStopReceipt) => void,
+  ): ClientUnaryCall;
+  stopAllWork(
+    request: OwnerAllStopRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: OptionalStopReceipt) => void,
   ): ClientUnaryCall;
   stopResult(
     request: OwnerStopResultRequest,

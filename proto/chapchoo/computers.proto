@@ -3,6 +3,7 @@ package chapchoo.computers;
 import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 import "authentication.proto";
+import "conversations.proto";
 
 service Agents {
   rpc ListProfileImages(Page) returns (AgentProfileImages);
@@ -18,6 +19,15 @@ service Agents {
   rpc GetInTeam(TeamAgentRequest) returns (Agent);
   rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
   rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
+  rpc ListWorkSessions(AgentTaskRequest) returns (WorkSessionList);
+  rpc WorkSessionHistory(WorkSessionTimelineRequest) returns (WorkSessionTimeline);
+  rpc ReadWorkSessionField(WorkSessionTimelineMore) returns (WorkSessionTimelineField);
+  rpc InstructWorkSession(WorkSessionOwnerInstruction) returns (WorkSessionInstructionReceipt);
+  rpc StopWorkSession(WorkSessionOwnerStop) returns (google.protobuf.Empty);
+  rpc GetWorkSessionLimit(AgentRequest) returns (WorkSessionLimitStatus);
+  rpc SetWorkSessionLimit(WorkSessionOwnerLimit) returns (WorkSessionLimitStatus);
+  rpc WorkSessionApprovals(AgentRequest) returns (WorkSessionLiveApprovals);
+  rpc AnswerWorkSession(WorkSessionOwnerAnswer) returns (google.protobuf.Empty);
   rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
   rpc TaskActivity(AgentTaskActivityRequest) returns (AgentTaskActivity);
   rpc ControlTaskExecution(AgentTaskExecutionCommand) returns (AgentTaskExecutionReceipt);
@@ -94,6 +104,94 @@ message AgentTaskDetail {
   bool has_working_document = 3;
   bool has_handover = 4;
   optional int64 observation_until_ms = 5;
+}
+message WorkSessionOwnerScope {
+  AgentTaskRequest task = 1;
+  string session_id = 2;
+}
+message WorkSessionRow {
+  string session_id = 1;
+  string title = 2;
+  string state = 3;
+  optional string generation = 4;
+  optional string replaces = 5;
+  bool awaiting_approval = 6;
+  bool can_stop = 7;
+  bool can_instruct = 8;
+}
+message WorkSessionList {
+  repeated WorkSessionRow sessions = 1;
+  uint32 limit = 2;
+  bool is_default_limit = 3;
+  repeated WorkSessionCoordinationEvent coordination = 4;
+}
+message WorkSessionCoordinationEvent {
+  string event_id = 1;
+  string session_title = 2;
+  string kind = 3;
+  int64 occurred_at_ms = 4;
+}
+message WorkSessionTimelineRequest {
+  WorkSessionOwnerScope scope = 1;
+  optional int64 before = 2;
+  uint32 limit = 3;
+}
+message WorkSessionTimeline {
+  WorkSessionRow session = 1;
+  repeated WorkSessionTimelineItem items = 2;
+  optional int64 next_before = 3;
+}
+message WorkSessionTimelineItem {
+  int64 ordinal = 1;
+  string kind = 2;
+  optional string instruction_state = 3;
+  optional string instruction_text = 4;
+  repeated WorkSessionTimelineField fields = 5;
+}
+message WorkSessionTimelineField {
+  string name = 1;
+  bytes body = 2;
+  int64 total_bytes = 3;
+}
+message WorkSessionTimelineMore {
+  WorkSessionOwnerScope scope = 1;
+  int64 ordinal = 2;
+  string field = 3;
+  uint32 offset = 4;
+}
+message WorkSessionOwnerInstruction {
+  WorkSessionOwnerScope scope = 1;
+  string request_id = 2;
+  string text = 3;
+}
+message WorkSessionInstructionReceipt { string instruction_id = 1; }
+message WorkSessionOwnerStop {
+  WorkSessionOwnerScope scope = 1;
+  optional string generation = 2;
+}
+message WorkSessionOwnerLimit { string agent_id = 1; optional uint32 limit = 2; }
+message WorkSessionLimitStatus {
+  uint32 limit = 1;
+  bool is_default_limit = 2;
+}
+message WorkSessionLiveApprovals {
+  repeated WorkSessionLiveApproval requests = 1;
+}
+message WorkSessionLiveApproval {
+  WorkSessionOwnerScope scope = 1;
+  string generation = 2;
+  string responder = 3;
+  string title = 4;
+  bytes question = 5;
+  .chapchoo.conversations.RequestKind kind = 6;
+  optional int64 deadline_at_ms = 7;
+  optional string notification_id = 8;
+}
+message WorkSessionOwnerAnswer {
+  WorkSessionOwnerScope scope = 1;
+  string generation = 2;
+  string responder = 3;
+  .chapchoo.conversations.TypedAnswer answer = 4;
 }
 enum AgentTaskDocumentField {
   AGENT_TASK_DOCUMENT_FIELD_UNSPECIFIED = 0;
@@ -682,6 +780,15 @@ message LocalInputState { bool needs_execution = 1; }
 service LocalAgents {
   rpc ListTasks(AgentTaskPageRequest) returns (AgentTaskPage);
   rpc GetTask(AgentTaskRequest) returns (AgentTaskDetail);
+  rpc ListWorkSessions(AgentTaskRequest) returns (WorkSessionList);
+  rpc WorkSessionHistory(WorkSessionTimelineRequest) returns (WorkSessionTimeline);
+  rpc ReadWorkSessionField(WorkSessionTimelineMore) returns (WorkSessionTimelineField);
+  rpc InstructWorkSession(WorkSessionOwnerInstruction) returns (WorkSessionInstructionReceipt);
+  rpc StopWorkSession(WorkSessionOwnerStop) returns (google.protobuf.Empty);
+  rpc GetWorkSessionLimit(AgentRequest) returns (WorkSessionLimitStatus);
+  rpc SetWorkSessionLimit(WorkSessionOwnerLimit) returns (WorkSessionLimitStatus);
+  rpc WorkSessionApprovals(AgentRequest) returns (WorkSessionLiveApprovals);
+  rpc AnswerWorkSession(WorkSessionOwnerAnswer) returns (google.protobuf.Empty);
   rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
   rpc TaskActivity(AgentTaskActivityRequest) returns (AgentTaskActivity);
   rpc ControlTaskExecution(AgentTaskExecutionCommand) returns (AgentTaskExecutionReceipt);
