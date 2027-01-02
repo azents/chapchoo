@@ -117,6 +117,7 @@ impl Tool {
                             session: &v.session_id,
                             request_id: &v.request_id,
                             text: &text,
+                            replaces: None,
                         },
                     )
                     .await?;

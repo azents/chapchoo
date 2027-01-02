@@ -668,6 +668,7 @@ enum WorkSessionTerminal {
   WORK_SESSION_TERMINAL_FAILED = 2;
   WORK_SESSION_TERMINAL_UNCERTAIN = 3;
   WORK_SESSION_TERMINAL_STOPPED = 4;
+  WORK_SESSION_TERMINAL_INTERRUPTED = 5;
 }
 message WorkSessionStopStatus { bool requested = 1; }
 message OptionalWorkInstruction { WorkInstruction instruction = 1; }
@@ -742,6 +743,8 @@ enum WorkInboxOutcome {
 message WorkSessionEnded {
   WorkSessionGeneration generation = 1;
   WorkSessionTerminal outcome = 2;
+  // Releases a launch for which this Connector has never opened a native thread.
+  optional string unopened_connection_id = 3;
 }
 // Private client upload only. An upload receipt does not accept Send.
 service ChatAttachmentUpload {

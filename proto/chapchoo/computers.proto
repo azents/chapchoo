@@ -147,6 +147,7 @@ message WorkSessionTimelineItem {
   optional string instruction_state = 3;
   optional string instruction_text = 4;
   repeated WorkSessionTimelineField fields = 5;
+  optional string resend_instruction_id = 6;
 }
 message WorkSessionTimelineField {
   string name = 1;
@@ -163,6 +164,7 @@ message WorkSessionOwnerInstruction {
   WorkSessionOwnerScope scope = 1;
   string request_id = 2;
   string text = 3;
+  optional string replaces_instruction_id = 4;
 }
 message WorkSessionInstructionReceipt { string instruction_id = 1; }
 message WorkSessionOwnerStop {

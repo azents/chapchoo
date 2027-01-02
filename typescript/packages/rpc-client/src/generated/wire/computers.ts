@@ -299,6 +299,7 @@ export interface WorkSessionTimelineItem {
   instructionState?: string | undefined;
   instructionText?: string | undefined;
   fields: WorkSessionTimelineField[];
+  resendInstructionId?: string | undefined;
 }
 
 export interface WorkSessionTimelineField {
@@ -318,6 +319,7 @@ export interface WorkSessionOwnerInstruction {
   scope: WorkSessionOwnerScope | undefined;
   requestId: string;
   text: string;
+  replacesInstructionId?: string | undefined;
 }
 
 export interface WorkSessionInstructionReceipt {
@@ -2272,7 +2274,14 @@ export const WorkSessionTimeline: MessageFns<WorkSessionTimeline> = {
 };
 
 function createBaseWorkSessionTimelineItem(): WorkSessionTimelineItem {
-  return { ordinal: 0n, kind: "", instructionState: undefined, instructionText: undefined, fields: [] };
+  return {
+    ordinal: 0n,
+    kind: "",
+    instructionState: undefined,
+    instructionText: undefined,
+    fields: [],
+    resendInstructionId: undefined,
+  };
 }
 
 export const WorkSessionTimelineItem: MessageFns<WorkSessionTimelineItem> = {
@@ -2294,6 +2303,9 @@ export const WorkSessionTimelineItem: MessageFns<WorkSessionTimelineItem> = {
     }
     for (const v of message.fields) {
       WorkSessionTimelineField.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.resendInstructionId !== undefined) {
+      writer.uint32(50).string(message.resendInstructionId);
     }
     return writer;
   },
@@ -2351,6 +2363,14 @@ export const WorkSessionTimelineItem: MessageFns<WorkSessionTimelineItem> = {
             message.fields.push(WorkSessionTimelineField.decode(reader, reader.uint32()));
             continue;
           }
+          case 6: {
+            if (tag !== 50) {
+              break;
+            }
+
+            message.resendInstructionId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2373,6 +2393,7 @@ export const WorkSessionTimelineItem: MessageFns<WorkSessionTimelineItem> = {
     message.instructionState = object.instructionState ?? undefined;
     message.instructionText = object.instructionText ?? undefined;
     message.fields = object.fields?.map((e) => WorkSessionTimelineField.fromPartial(e)) || [];
+    message.resendInstructionId = object.resendInstructionId ?? undefined;
     return message;
   },
 };
@@ -2558,7 +2579,7 @@ export const WorkSessionTimelineMore: MessageFns<WorkSessionTimelineMore> = {
 };
 
 function createBaseWorkSessionOwnerInstruction(): WorkSessionOwnerInstruction {
-  return { scope: undefined, requestId: "", text: "" };
+  return { scope: undefined, requestId: "", text: "", replacesInstructionId: undefined };
 }
 
 export const WorkSessionOwnerInstruction: MessageFns<WorkSessionOwnerInstruction> = {
@@ -2571,6 +2592,9 @@ export const WorkSessionOwnerInstruction: MessageFns<WorkSessionOwnerInstruction
     }
     if (message.text !== "") {
       writer.uint32(26).string(message.text);
+    }
+    if (message.replacesInstructionId !== undefined) {
+      writer.uint32(34).string(message.replacesInstructionId);
     }
     return writer;
   },
@@ -2612,6 +2636,14 @@ export const WorkSessionOwnerInstruction: MessageFns<WorkSessionOwnerInstruction
             message.text = reader.string();
             continue;
           }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.replacesInstructionId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2634,6 +2666,7 @@ export const WorkSessionOwnerInstruction: MessageFns<WorkSessionOwnerInstruction
       : undefined;
     message.requestId = object.requestId ?? "";
     message.text = object.text ?? "";
+    message.replacesInstructionId = object.replacesInstructionId ?? undefined;
     return message;
   },
 };

@@ -16,14 +16,16 @@ a Codex App Server. The main runtime has a separate connection and root.
 Open a session from its Task detail on Web, macOS or iOS. Its dedicated
 transcript uses stable server ordinals for assignment, owner and Agent
 instructions and normalized native display records. The owner can read
-earlier events and expand large fields in chunks. Task and session IDs stay
+earlier events and expand large fields in chunks. Reconnected clients fill any
+gap before adding the newest events. Task and session IDs stay
 scoped to the same Agent and owner on reads, input, stops and answers.
 
 A direct owner instruction targets one worker, takes priority over instructions
 from the main Agent and has an idempotent admission ID. A finished session with
-a recorded thread can resume that thread on later input. Unknown native effects
-are retained as unconfirmed. The owner can choose what to instruct after the
-generation is reconciled.
+a recorded thread can resume that thread on later input. An owner can explicitly
+resend an unconfirmed instruction after a warning about repeated effects.
+The resend retains a link to the original instruction and waits for an eligible
+generation.
 
 The worker reports progress or outcomes through its session-scoped tool.
 Reports and notices of direct owner instructions enter the main Agent's
@@ -47,6 +49,11 @@ occupies one slot. Older eligible work is considered first. Lowering the limit
 keeps existing occupants and delays new admission. A confirmed failure can use
 one safe recovery authorized by the main Agent. A verified worker result and
 successful native finish restore that allowance.
+
+A Connector retains an unstarted launch until it can close its admission.
+Confirmed worker or execution retirement releases its slot and retains any
+unknown delivery evidence. The main Agent receives a private interruption
+report when the exit was unexpected.
 
 Main Chat Stop targets the observed main turn. A session Stop targets the
 selected worker or its queued start. All-work Stop records the worker fence

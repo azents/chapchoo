@@ -14,8 +14,9 @@ CREATE TABLE work_session_executions (
     session_id UUID NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
     execution_id UUID NOT NULL,
     connection_id UUID NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('RESERVED','STARTING','RUNNING','FINISHED','FAILED','UNCERTAIN','STOPPED')),
+    state TEXT NOT NULL CHECK(state IN ('RESERVED','STARTING','RUNNING','FINISHED','FAILED','UNCERTAIN','STOPPED','INTERRUPTED')),
     lease_until BIGINT NOT NULL,
+    attempt BIGINT NOT NULL CHECK(attempt > 0),
     stop_requested_at BIGINT,
     thread_id TEXT,
     snapshot_id TEXT,
@@ -26,7 +27,7 @@ CREATE TABLE work_session_executions (
 CREATE UNIQUE INDEX work_session_active_execution ON work_session_executions (session_id)
 WHERE state IN ('RESERVED','STARTING','RUNNING','UNCERTAIN');
 
-CREATE INDEX work_session_execution_history ON work_session_executions (session_id,id);
+CREATE UNIQUE INDEX work_session_execution_history ON work_session_executions (session_id,attempt);
 
 CREATE TABLE work_session_capture_events (
     session_id UUID NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,

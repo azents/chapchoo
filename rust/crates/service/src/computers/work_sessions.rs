@@ -1,7 +1,6 @@
 //! Owner entry points for private Task work sessions.
 
 use super::*;
-use chapchoo_domain::ConversationText;
 use chapchoo_persistence::{
     ConversationAnswer, OwnerAdmission, TaskOwnerScope, WorkCoordinationEvent,
     WorkInstructionDraft, WorkOwnerLiveRequest, WorkRequestOwnerScope, WorkSessionOverview,
@@ -63,26 +62,12 @@ impl ComputersService {
     pub async fn owner_work_instruction(
         &self,
         actor: OwnerAdmission<'_>,
-        scope: TaskOwnerScope<'_>,
-        session: &str,
-        request_id: &str,
-        text: String,
+        draft: &WorkInstructionDraft<'_>,
         clock: AcceptanceTime,
     ) -> Result<String, ServiceError> {
-        let text = ConversationText::parse(text)
-            .map_err(|_| ServiceError::domain(crate::DomainReason::InvalidInput))?;
         Ok(self
             .store
-            .accept_owner_work_instruction(
-                actor,
-                &WorkInstructionDraft {
-                    task: scope,
-                    session,
-                    request_id,
-                    text: &text,
-                },
-                clock.now()?,
-            )
+            .accept_owner_work_instruction(actor, draft, clock.now()?)
             .await?)
     }
 

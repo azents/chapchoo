@@ -36,11 +36,14 @@ type Copy = {
   sendError: string;
   input: string;
   send: string;
+  resend: string;
+  resendWarning: string;
   stop: string;
   stopAll: string;
   actions: string;
   stopError: string;
   confirmStopAll: string;
+  approval: string;
   fullItem: string;
   state: Readonly<Record<string, string>>;
 };
@@ -234,35 +237,58 @@ export function WorkSessionView({
   const [items, setItems] = useState<WorkSessionTimelineItem[]>();
   const [current, setCurrent] = useState(session);
   const [before, setBefore] = useState<bigint>();
-  const loadedInitialPage = useRef(false);
+  const history = useRef<WorkSessionTimelineItem[] | undefined>(undefined);
+  const reads = useRef(Promise.resolve());
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
+  const [resend, setResend] = useState<WorkSessionTimelineItem>();
+  const resendRequests = useRef(new Map<string, string>());
   const allRequest = useRef<string | undefined>(undefined);
   const pending = useRef<{ id: string; text: string } | undefined>(undefined);
   const active = useRef(true);
   const load = useCallback(
-    async (cursor?: bigint) => {
-      const response = await client.history({
-        scope,
-        before: cursor,
-        limit: 24,
-      });
-      if (!active.current) return;
-      if (response.session) setCurrent(response.session);
-      setItems((previous) => {
-        const byOrdinal = new Map<bigint, WorkSessionTimelineItem>();
-        if (cursor || previous) {
-          previous?.forEach((item) => byOrdinal.set(item.ordinal, item));
-        }
+    (cursor?: bigint) => {
+      const read = reads.current.then(async () => {
+        if (!active.current) return;
+        const response = await client.history({
+          scope,
+          before: cursor,
+          limit: 24,
+        });
+        const previous = history.current;
+        const latest = cursor == null ? previous?.at(-1)?.ordinal : undefined;
+        const byOrdinal = new Map(
+          previous?.map((item) => [item.ordinal, item]),
+        );
         response.items.forEach((item) => byOrdinal.set(item.ordinal, item));
-        return [...byOrdinal.values()].sort((a, b) =>
+        let gap = response.nextBefore;
+        // Bridge to the contiguous range already displayed after reconnect or resume.
+        while (
+          active.current &&
+          latest != null &&
+          gap != null &&
+          gap > latest + 1n
+        ) {
+          const page = await client.history({ scope, before: gap, limit: 24 });
+          page.items.forEach((item) => byOrdinal.set(item.ordinal, item));
+          if (page.nextBefore != null && page.nextBefore >= gap) {
+            throw new Error("Work session timeline cursor did not advance");
+          }
+          gap = page.nextBefore;
+        }
+        if (!active.current) return;
+        if (response.session) setCurrent(response.session);
+        const merged = [...byOrdinal.values()].sort((a, b) =>
           a.ordinal < b.ordinal ? -1 : a.ordinal > b.ordinal ? 1 : 0,
         );
+        history.current = merged;
+        setItems(merged);
+        if (cursor != null || previous == null) setBefore(response.nextBefore);
       });
-      if (cursor || !loadedInitialPage.current) setBefore(response.nextBefore);
-      loadedInitialPage.current = true;
+      reads.current = read.catch(() => undefined);
+      return read;
     },
     [client, scope],
   );
@@ -327,6 +353,39 @@ export function WorkSessionView({
     }
   }
 
+  async function resendInstruction() {
+    const original = resend?.resendInstructionId;
+    const text = resend?.instructionText;
+    if (!original || !text || busy) return;
+    const requestId =
+      resendRequests.current.get(original) ?? crypto.randomUUID();
+    resendRequests.current.set(original, requestId);
+    setBusy(true);
+    setError("");
+    try {
+      await client.instruct({
+        scope,
+        requestId,
+        text,
+        replacesInstructionId: original,
+      });
+      resendRequests.current.delete(original);
+      if (!active.current) return;
+      history.current = history.current?.map((item) =>
+        item.resendInstructionId === original
+          ? { ...item, resendInstructionId: undefined }
+          : item,
+      );
+      setItems(history.current);
+      setResend(undefined);
+      await load();
+    } catch {
+      if (active.current) setError(copy.sendError);
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
+
   return (
     <Stack gap="md">
       <Group wrap="nowrap" justify="space-between">
@@ -361,7 +420,7 @@ export function WorkSessionView({
           {current.title}
         </Text>
         <Text size="sm" c="dimmed">
-          {copy.state[current.state]}
+          {current.awaitingApproval ? copy.approval : copy.state[current.state]}
         </Text>
       </Group>
       {!items && !error && <LoadingFeedback message={copy.loading} />}
@@ -389,13 +448,27 @@ export function WorkSessionView({
       )}
       <Stack gap="md" aria-label={copy.session}>
         {items?.map((item) => (
-          <SessionItem
-            key={item.ordinal.toString()}
-            item={item}
-            copy={copy}
-            scope={scope}
-            client={client}
-          />
+          <div key={item.ordinal.toString()}>
+            <SessionItem
+              item={item}
+              copy={copy}
+              scope={scope}
+              client={client}
+            />
+            {item.resendInstructionId && (
+              <Button
+                variant="default"
+                size="compact-sm"
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  setResend(item);
+                }}
+              >
+                {copy.resend}
+              </Button>
+            )}
+          </div>
         ))}
       </Stack>
       {scope.task && (
@@ -416,6 +489,19 @@ export function WorkSessionView({
           {error && <Alert role="alert">{error}</Alert>}
           <Button color="red" loading={busy} onClick={() => void stop(true)}>
             {copy.stopAll}
+          </Button>
+        </Stack>
+      </Modal>
+      <Modal
+        opened={resend != null}
+        onClose={() => setResend(undefined)}
+        title={copy.resend}
+      >
+        <Stack>
+          <Text>{copy.resendWarning}</Text>
+          {error && <Alert role="alert">{error}</Alert>}
+          <Button loading={busy} onClick={() => void resendInstruction()}>
+            {copy.resend}
           </Button>
         </Stack>
       </Modal>

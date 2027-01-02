@@ -1,8 +1,10 @@
 //! Independent owner RPCs for sessions under a private Task.
 
 use super::*;
+use chapchoo_domain::ConversationText;
 use chapchoo_service::{
-    TaskOwnerScope, WorkRequestOwnerScope, WorkSessionOverview, WorkTimelineRead,
+    TaskOwnerScope, WorkInstructionDraft, WorkRequestOwnerScope, WorkSessionOverview,
+    WorkTimelineRead,
 };
 
 fn scope(value: &wire::AgentTaskRequest) -> TaskOwnerScope<'_> {
@@ -114,6 +116,7 @@ impl TaskClient<'_> {
                     kind: item.kind,
                     instruction_state: item.instruction_state,
                     instruction_text: item.instruction_text,
+                    resend_instruction_id: item.resend_instruction_id,
                     fields: item
                         .fields
                         .into_iter()
@@ -171,14 +174,19 @@ impl TaskClient<'_> {
         let scope = value
             .scope
             .ok_or_else(|| Status::invalid_argument("Work session is required"))?;
+        let text = ConversationText::parse(value.text)
+            .map_err(|_| Status::invalid_argument("Work instruction text is invalid"))?;
         let instruction_id = self
             .service
             .owner_work_instruction(
                 self.actor,
-                task(&scope)?,
-                &scope.session_id,
-                &value.request_id,
-                value.text,
+                &WorkInstructionDraft {
+                    task: task(&scope)?,
+                    session: &scope.session_id,
+                    request_id: &value.request_id,
+                    text: &text,
+                    replaces: value.replaces_instruction_id.as_deref(),
+                },
                 AcceptanceTime::System,
             )
             .await

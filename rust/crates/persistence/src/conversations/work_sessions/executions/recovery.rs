@@ -68,7 +68,7 @@ impl Store {
                  JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
                  LEFT JOIN work_session_executions e ON e.id=(
                    SELECT x.id FROM work_session_executions x WHERE x.session_id=s.id
-                   ORDER BY x.lease_until DESC,x.id DESC LIMIT 1
+                   ORDER BY x.attempt DESC LIMIT 1
                  )
                  WHERE s.id=? AND a.agent_id=? AND a.task_id=?",
             ))

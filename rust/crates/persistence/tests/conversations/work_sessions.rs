@@ -573,6 +573,7 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         session: &reservation.id,
         request_id: "direct-fixture",
         text: &agent_text,
+        replaces: None,
     };
     let agent_input = store
         .accept_agent_work_instruction(route(), &instruction)
@@ -621,7 +622,7 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await?
     );
     store
-        .settle_work_instruction(route(), generation, &first.id, WorkInboxOutcome::Inserted)
+        .settle_work_instruction(route(), generation, &first.id, WorkInboxOutcome::Uncertain)
         .await?;
     let second = store
         .claim_work_instruction(route(), generation)
@@ -637,6 +638,49 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
     );
     store
         .settle_work_instruction(route(), generation, &second.id, WorkInboxOutcome::Inserted)
+        .await?;
+    assert!(
+        store
+            .claim_work_instruction(route(), generation)
+            .await?
+            .is_none()
+    );
+    let resend = WorkInstructionDraft {
+        request_id: "resend-owner-input",
+        replaces: Some(&owner_input),
+        ..owner_instruction
+    };
+    let resent_id = store
+        .accept_owner_work_instruction(&owner, &resend, fixture.now)
+        .await?;
+    assert_ne!(resent_id, owner_input);
+    assert_eq!(
+        store
+            .accept_owner_work_instruction(&owner, &resend, fixture.now)
+            .await?,
+        resent_id
+    );
+    assert!(matches!(
+        store
+            .accept_owner_work_instruction(
+                &owner,
+                &WorkInstructionDraft {
+                    request_id: "resend-owner-input-again",
+                    ..resend
+                },
+                fixture.now
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let resent = store
+        .claim_work_instruction(route(), generation)
+        .await?
+        .ok_or("Missing explicit resend")?;
+    assert_eq!(resent.id, resent_id);
+    assert_eq!(resent.text, owner_text);
+    store
+        .settle_work_instruction(route(), generation, &resent.id, WorkInboxOutcome::Inserted)
         .await?;
 
     let main_after_start = store
@@ -674,6 +718,14 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         store.begin_work_session(route(), &next.generation).await?,
         WorkSessionLaunchAdmission::AlreadyAdmitted
     );
+    store
+        .abandon_work_session_launch(
+            route(),
+            &next.generation,
+            current_source.connection_id,
+            WorkSessionTerminal::Failed,
+        )
+        .await?;
     assert_eq!(
         store.begin_work_session(route(), generation).await?,
         WorkSessionLaunchAdmission::AlreadyAdmitted
@@ -704,7 +756,12 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         WorkSessionLaunchAdmission::Granted
     );
     store
-        .record_work_session_terminal(route(), &original.generation, WorkSessionTerminal::Failed)
+        .abandon_work_session_launch(
+            route(),
+            &original.generation,
+            current_source.connection_id,
+            WorkSessionTerminal::Failed,
+        )
         .await?;
     let request = WorkRecoveryDraft {
         task: scope(),
@@ -794,6 +851,79 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         .await?
         .ok_or("Independent work was stopped")?;
     assert_eq!(reserved.id, later.id);
+    assert_eq!(
+        store
+            .begin_work_session(route(), &reserved.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .record_work_session_terminal(
+            route(),
+            &reserved.generation,
+            WorkSessionTerminal::Interrupted,
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .queue_work_session_recovery(
+                route(),
+                &WorkRecoveryDraft {
+                    task: scope(),
+                    failed_session: &reserved.id,
+                    request_id: "interrupted-recovery-fixture",
+                    safe_repeat_reason: "Completion was not confirmed",
+                },
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .list_owner_work_sessions(&owner, &scope(), fixture.now)
+            .await?
+            .iter()
+            .any(|session| session.id == reserved.id && session.state == "INTERRUPTED")
+    );
+    let resume_draft = WorkInstructionDraft {
+        task: scope(),
+        session: &reservation.id,
+        request_id: "resume-previous-native-thread",
+        text: &owner_text,
+        replaces: None,
+    };
+    store
+        .accept_owner_work_instruction(&owner, &resume_draft, fixture.now)
+        .await?;
+    let reopening = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Missing resumable worker")?;
+    assert_eq!(reopening.id, reservation.id);
+    let (target, _) = reopening.resume.ok_or("Missing retained native thread")?;
+    assert_eq!(
+        store
+            .begin_work_session(route(), &reopening.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .abandon_work_session_launch(
+            route(),
+            &reopening.generation,
+            current_source.connection_id,
+            WorkSessionTerminal::Failed,
+        )
+        .await?;
+    let accepted = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Unopened attempt displaced the pending resume")?;
+    assert_ne!(accepted.generation, reopening.generation);
+    assert!(
+        accepted.resume.ok_or("Lost the previous native thread")?.0 == target,
+        "Reserving after an abandoned launch must retain the original native target"
+    );
     store
         .stop_all_work_sessions(&owner, agent, fixture.now)
         .await?;

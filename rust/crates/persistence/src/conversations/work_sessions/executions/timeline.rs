@@ -99,6 +99,7 @@ pub struct WorkTimelineItem {
     pub kind: String,
     pub instruction_state: Option<String>,
     pub instruction_text: Option<String>,
+    pub resend_instruction_id: Option<String>,
     pub fields: Vec<WorkTimelineField>,
 }
 
@@ -132,6 +133,8 @@ struct Item {
     instruction_state: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
     instruction_text: Option<String>,
+    #[diesel(sql_type = Nullable<IdentitySql>)]
+    resend_instruction_id: Option<EntityId>,
 }
 
 #[derive(diesel::QueryableByName)]
@@ -181,7 +184,11 @@ impl Store {
                 "SELECT t.ordinal,t.item_kind,i.state AS instruction_state,
                         CASE WHEN t.item_kind='ASSIGNMENT'
                              THEN s.goal || COALESCE(char_separator.content || s.handover,'')
-                             ELSE i.text END AS instruction_text
+                             ELSE i.text END AS instruction_text,
+                        CASE WHEN i.author='OWNER' AND i.state='UNCERTAIN'
+                               AND NOT EXISTS (SELECT 1 FROM work_session_instructions replacement
+                                               WHERE replacement.replacement_for=i.id)
+                             THEN i.id ELSE NULL END AS resend_instruction_id
                  FROM work_session_timeline t JOIN work_sessions s ON s.id=t.session_id
                  CROSS JOIN (SELECT ? AS content) AS char_separator
                  LEFT JOIN work_session_instructions i ON i.id=t.instruction_id
@@ -238,6 +245,9 @@ impl Store {
                     kind: item.item_kind,
                     instruction_state: item.instruction_state,
                     instruction_text: item.instruction_text,
+                    resend_instruction_id: item
+                        .resend_instruction_id
+                        .map(|id| id.to_dto(EntityKind::WorkSessionInstruction)),
                     fields,
                 });
             }

@@ -255,7 +255,7 @@ impl Store {
                           )) AS missing_result
                          FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
                          LEFT JOIN work_session_executions e ON e.id=(SELECT w.id FROM work_session_executions w
-                           WHERE w.session_id=s.id ORDER BY w.lease_until DESC,w.id DESC LIMIT 1)
+                           WHERE w.session_id=s.id ORDER BY w.attempt DESC LIMIT 1)
                          WHERE a.task_id=? AND s.starts_stopped_at IS NULL ORDER BY s.created_at DESC,s.id DESC LIMIT 8",
                     ))
                     .bind::<BigInt, _>(now)

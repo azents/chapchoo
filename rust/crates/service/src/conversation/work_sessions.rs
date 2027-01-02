@@ -296,6 +296,19 @@ impl ConversationService {
             .record_work_session_terminal(route, generation, outcome)
             .await?)
     }
+
+    pub async fn abandon_work_session_launch(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        unopened_connection: &str,
+        outcome: WorkSessionTerminal,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .abandon_work_session_launch(route, generation, unopened_connection, outcome)
+            .await?)
+    }
 }
 
 fn work_session_display(

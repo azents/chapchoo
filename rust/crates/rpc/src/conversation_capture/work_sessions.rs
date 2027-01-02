@@ -173,17 +173,23 @@ pub(super) async fn end(
         Ok(wire::WorkSessionTerminal::Failed) => WorkSessionTerminal::Failed,
         Ok(wire::WorkSessionTerminal::Uncertain) => WorkSessionTerminal::Uncertain,
         Ok(wire::WorkSessionTerminal::Stopped) => WorkSessionTerminal::Stopped,
+        Ok(wire::WorkSessionTerminal::Interrupted) => WorkSessionTerminal::Interrupted,
         _ => return Err(Status::invalid_argument("Work session outcome is required")),
     };
-    control
-        .service
-        .record_work_session_terminal(
-            scope(route, &authenticated),
-            &generation.generation_id,
-            outcome,
-        )
-        .await
-        .map_err(status)?;
+    let scope = scope(route, &authenticated);
+    if let Some(connection) = report.unopened_connection_id {
+        control
+            .service
+            .abandon_work_session_launch(scope, &generation.generation_id, &connection, outcome)
+            .await
+            .map_err(status)?;
+    } else {
+        control
+            .service
+            .record_work_session_terminal(scope, &generation.generation_id, outcome)
+            .await
+            .map_err(status)?;
+    }
     Ok(Response::new(()))
 }
 

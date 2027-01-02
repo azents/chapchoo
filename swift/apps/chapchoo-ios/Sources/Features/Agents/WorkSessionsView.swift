@@ -23,7 +23,13 @@ struct WorkSessionLinks: View {
                 .accessibilityHidden(true)
               VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
                 Text(session.title).font(.subheadline.weight(.semibold))
-                Text(workSessionStatus(session.state)).font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: ChapchooMetrics.smallSpacing) {
+                  Text(verbatim: "Codex")
+                  Text(verbatim: "·").accessibilityHidden(true)
+                  Text(workSessionStatus(session))
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
               }
               Spacer(minLength: 0)
               Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
@@ -84,7 +90,8 @@ private struct WorkSessionView: View {
   @State private var items: [TimelineItem] = []
   @State private var nextBefore: Int64?
   @State private var loaded = false
-  @State private var paging = false
+  @State private var reading = false
+  @State private var refreshNeeded = false
   @State private var error: String?
   @State private var draft = ""
   @State private var request: (id: String, text: String)?
@@ -92,6 +99,8 @@ private struct WorkSessionView: View {
   @State private var confirmStop = false
   @State private var confirmAll = false
   @State private var allStopRequest: String?
+  @State private var resendConfirmation: TimelineItem?
+  @State private var resendRequests: [String: String] = [:]
 
   private var scope: Chapchoo_Computers_WorkSessionOwnerScope {
     var scope = Chapchoo_Computers_WorkSessionOwnerScope()
@@ -112,7 +121,7 @@ private struct WorkSessionView: View {
   ) -> some View {
     ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
       ChapchooStack(gap: .group) {
-        Text(workSessionStatus((current ?? session).state)).font(.footnote).foregroundStyle(
+        Text(workSessionStatus(current ?? session)).font(.footnote).foregroundStyle(
           .secondary)
         if !loaded && error == nil {
           ProgressView().frame(maxWidth: .infinity)
@@ -122,10 +131,15 @@ private struct WorkSessionView: View {
         }
         if let nextBefore {
           Button("Earlier Work Session Events") { Task { await read(before: nextBefore) } }
-            .disabled(paging)
+            .disabled(reading)
         }
         ForEach(items, id: \.ordinal) { item in
           WorkSessionEvent(active: active, scope: scope, item: item)
+          if item.hasResendInstructionID {
+            Button("Resend Instruction") { resendConfirmation = item }
+              .buttonStyle(.bordered)
+              .disabled(performing)
+          }
         }
         ForEach(approvals) { request in
           WorkSessionApprovalButton(request: request) { select(request) }
@@ -185,14 +199,34 @@ private struct WorkSessionView: View {
       await read()
       for await _ in active.changes.updates(.agent(task.agentID)) { await read() }
     }
+    .alert(
+      "Resend Instruction",
+      isPresented: Binding(
+        get: { resendConfirmation != nil },
+        set: { if !$0 { resendConfirmation = nil } }
+      ),
+      presenting: resendConfirmation
+    ) { item in
+      Button("Resend Instruction") { Task { await resend(item) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("Codex may already have received this instruction. Resending can repeat its effects.")
+    }
   }
 
   private func read(before: Int64? = nil) async {
-    if before != nil {
-      guard !paging else { return }
-      paging = true
+    guard !reading else {
+      if before == nil { refreshNeeded = true }
+      return
     }
-    defer { if before != nil { paging = false } }
+    reading = true
+    defer {
+      reading = false
+      if refreshNeeded {
+        refreshNeeded = false
+        Task { await read() }
+      }
+    }
     var query = Chapchoo_Computers_WorkSessionTimelineRequest()
     query.scope = scope
     query.limit = 24
@@ -200,15 +234,49 @@ private struct WorkSessionView: View {
     do {
       let page = try await active.workSessionHistory(query)
       try Task.checkCancellation()
-      if page.hasSession { current = page.session }
       var merged = Dictionary(uniqueKeysWithValues: items.map { ($0.ordinal, $0) })
       for item in page.items { merged[item.ordinal] = item }
+      if before == nil, let latest = items.last?.ordinal {
+        var gap = page.hasNextBefore ? page.nextBefore : nil
+        while let cursor = gap, cursor - 1 > latest {
+          query.before = cursor
+          let earlier = try await active.workSessionHistory(query)
+          try Task.checkCancellation()
+          for item in earlier.items { merged[item.ordinal] = item }
+          gap = earlier.hasNextBefore && earlier.nextBefore < cursor ? earlier.nextBefore : nil
+        }
+      }
+      if page.hasSession { current = page.session }
       items = merged.values.sorted { $0.ordinal < $1.ordinal }
       if !loaded || before != nil { nextBefore = page.hasNextBefore ? page.nextBefore : nil }
       loaded = true
       error = nil
     } catch is CancellationError {
       return
+    } catch {
+      self.error = ClientModel.message(error)
+    }
+  }
+
+  private func resend(_ item: TimelineItem) async {
+    guard item.hasResendInstructionID, item.hasInstructionText, !performing else { return }
+    let original = item.resendInstructionID
+    let requestID = resendRequests[original] ?? UUID().uuidString
+    resendRequests[original] = requestID
+    performing = true
+    defer { performing = false }
+    var input = Chapchoo_Computers_WorkSessionOwnerInstruction()
+    input.scope = scope
+    input.requestID = requestID
+    input.text = item.instructionText
+    input.replacesInstructionID = original
+    do {
+      _ = try await active.instructWorkSession(input)
+      resendRequests.removeValue(forKey: original)
+      if let index = items.firstIndex(where: { $0.resendInstructionID == original }) {
+        items[index].clearResendInstructionID()
+      }
+      await read()
     } catch {
       self.error = ClientModel.message(error)
     }
@@ -361,6 +429,11 @@ private struct WorkSessionEvent: View {
       failed = true
     }
   }
+}
+
+private func workSessionStatus(_ session: Session) -> LocalizedStringKey {
+  if session.awaitingApproval { return "Waiting for Approval" }
+  return workSessionStatus(session.state)
 }
 
 private func workSessionStatus(_ state: String) -> LocalizedStringKey {

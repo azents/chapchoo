@@ -51,9 +51,9 @@ macro_rules! overview {
                  )
                  SELECT s.id,s.title,CASE WHEN e.id IS NULL AND s.starts_stopped_at IS NOT NULL THEN 'STOPPED'
                                           WHEN e.stop_requested_at IS NOT NULL AND e.state IN ('STARTING','RUNNING','UNCERTAIN') THEN 'STOPPING'
-                                          WHEN (e.state IN ('FINISHED','FAILED','STOPPED') AND e.thread_id IS NOT NULL AND pending.session_id IS NOT NULL AND s.starts_stopped_at IS NULL) THEN 'QUEUED'
+                                          WHEN (e.state IN ('FINISHED','FAILED','STOPPED') AND resume.id IS NOT NULL AND pending.session_id IS NOT NULL AND s.starts_stopped_at IS NULL) THEN 'QUEUED'
                                           ELSE COALESCE(e.state,'QUEUED') END AS state,
-                     CASE WHEN (e.state IN ('FINISHED','FAILED','STOPPED') AND e.thread_id IS NOT NULL AND pending.session_id IS NOT NULL AND s.starts_stopped_at IS NULL) THEN NULL ELSE e.id END AS generation,s.replaces_session_id,
+                     CASE WHEN (e.state IN ('FINISHED','FAILED','STOPPED') AND resume.id IS NOT NULL AND pending.session_id IS NOT NULL AND s.starts_stopped_at IS NULL) THEN NULL ELSE e.id END AS generation,s.replaces_session_id,
                      EXISTS(SELECT 1 FROM work_session_requests r
                             WHERE r.generation_id=e.id AND r.request_kind='PERMISSION' AND NOT r.closed
                               AND e.state='RUNNING' AND e.stop_requested_at IS NULL AND r.deadline_at>?)
@@ -61,13 +61,18 @@ macro_rules! overview {
                      (e.id IS NOT NULL AND e.stop_requested_at IS NOT NULL AND e.state IN ('STARTING','RUNNING','UNCERTAIN')) AS stopping,
                      ((t.state='ACTIVE' OR COALESCE(e.state='RUNNING',FALSE)) AND (e.id IS NULL
                          OR (e.state IN ('RESERVED','STARTING','RUNNING') AND e.stop_requested_at IS NULL)
-                         OR (e.state IN ('FINISHED','FAILED','STOPPED') AND e.thread_id IS NOT NULL))) AS can_instruct
+                         OR (e.state IN ('FINISHED','FAILED','STOPPED') AND resume.id IS NOT NULL))) AS can_instruct
                  FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
                  JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
                  LEFT JOIN pending ON pending.session_id=s.id
                  LEFT JOIN work_session_executions e ON e.id=(
                    SELECT w.id FROM work_session_executions w WHERE w.session_id=s.id
-                   ORDER BY w.lease_until DESC,w.id DESC LIMIT 1
+                   ORDER BY w.attempt DESC LIMIT 1
+                 )
+                 LEFT JOIN work_session_executions resume ON resume.id=(
+                   SELECT w.id FROM work_session_executions w
+                   WHERE w.session_id=s.id AND w.thread_id IS NOT NULL
+                   ORDER BY w.attempt DESC LIMIT 1
                  )
                  WHERE a.agent_id=? AND a.task_id=? ORDER BY s.created_at DESC,s.id DESC LIMIT 40",
             ))

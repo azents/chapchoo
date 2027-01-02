@@ -180,6 +180,7 @@ export enum WorkSessionTerminal {
   WORK_SESSION_TERMINAL_FAILED = 2,
   WORK_SESSION_TERMINAL_UNCERTAIN = 3,
   WORK_SESSION_TERMINAL_STOPPED = 4,
+  WORK_SESSION_TERMINAL_INTERRUPTED = 5,
   UNRECOGNIZED = -1,
 }
 
@@ -1181,6 +1182,8 @@ export interface WorkInboxSettlement {
 export interface WorkSessionEnded {
   generation: WorkSessionGeneration | undefined;
   outcome: WorkSessionTerminal;
+  /** Releases a launch for which this Connector has never opened a native thread. */
+  unopenedConnectionId?: string | undefined;
 }
 
 export interface ChatOriginalRequest {
@@ -13845,7 +13848,7 @@ export const WorkInboxSettlement: MessageFns<WorkInboxSettlement> = {
 };
 
 function createBaseWorkSessionEnded(): WorkSessionEnded {
-  return { generation: undefined, outcome: 0 };
+  return { generation: undefined, outcome: 0, unopenedConnectionId: undefined };
 }
 
 export const WorkSessionEnded: MessageFns<WorkSessionEnded> = {
@@ -13855,6 +13858,9 @@ export const WorkSessionEnded: MessageFns<WorkSessionEnded> = {
     }
     if (message.outcome !== 0) {
       writer.uint32(16).int32(message.outcome);
+    }
+    if (message.unopenedConnectionId !== undefined) {
+      writer.uint32(26).string(message.unopenedConnectionId);
     }
     return writer;
   },
@@ -13888,6 +13894,14 @@ export const WorkSessionEnded: MessageFns<WorkSessionEnded> = {
             message.outcome = reader.int32() as any;
             continue;
           }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.unopenedConnectionId = reader.string();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -13909,6 +13923,7 @@ export const WorkSessionEnded: MessageFns<WorkSessionEnded> = {
       ? WorkSessionGeneration.fromPartial(object.generation)
       : undefined;
     message.outcome = object.outcome ?? 0;
+    message.unopenedConnectionId = object.unopenedConnectionId ?? undefined;
     return message;
   },
 };
