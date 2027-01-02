@@ -747,7 +747,12 @@ struct AgentChatView: View {
     VStack(spacing: 0) {
       ChatWorkSummary(
         conversation: model.current?.conversation, palette: palette,
-        maxHeight: min(336, viewportHeight * 0.42))
+        maxHeight: min(336, viewportHeight * 0.42)
+      ) {
+        // The inset follows the animation. Resolve the lazy stack's final edge only
+        // after its size settles and only while the reader is following new messages.
+        if scroll.following && gestureHead == nil && !jumpRequested { scroll.follow() }
+      }
 
       switch voice.phase {
       case .idle, .failed: textComposer
