@@ -49,6 +49,7 @@ mod tasks;
 mod voice_calls;
 mod waiting;
 mod work;
+mod work_sessions;
 pub use attachment_original::{ChatOriginalScope, OwnedChatOriginal};
 pub use system_prompts::{MAX_SYSTEM_PROMPT_BYTES, ProjectInstructionEvidence};
 pub use task_activity::{
@@ -78,6 +79,7 @@ pub use waiting::{
     ClaimedConversationInput, ConversationInputAuthority, ConversationInputCandidate,
     ConversationInputWake, QueuedInputCursor, QueuedInputEntry,
 };
+pub use work_sessions::{DEFAULT_WORK_SESSION_LIMIT, WorkSessionAssignment, WorkSessionSummary};
 
 use crate::{
     Store, StoreError,
