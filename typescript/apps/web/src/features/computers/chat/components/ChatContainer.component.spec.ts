@@ -1470,6 +1470,7 @@ test("opens a task report while the transcript is idle", async ({
     }) + "\n",
   );
   let listFailed = false;
+  let originalSessionFinished = false;
   let instructionSettled = false;
   let stopLookupFailed = false;
   let approvalUnavailable = true;
@@ -1560,7 +1561,7 @@ test("opens a task report while the transcript is idle", async ({
                   {
                     sessionId: "cover-initial",
                     title: "Inspect the original cover",
-                    state: "FINISHED",
+                    state: originalSessionFinished ? "FINISHED" : "RUNNING",
                   },
                 ],
                 limit: 5,
@@ -1774,9 +1775,13 @@ test("opens a task report while the transcript is idle", async ({
   ).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByRole("button", { name: "More sessions" }).click();
-  await expect(
-    page.getByRole("button", { name: /Inspect the original cover/ }),
-  ).toBeVisible();
+  const originalSession = page.getByRole("button", {
+    name: /Inspect the original cover/,
+  });
+  await expect(originalSession).toContainText("Running");
+  originalSessionFinished = true;
+  await notifyChatChange(page);
+  await expect(originalSession).toContainText("Finished");
   const session = page.getByRole("button", { name: /Check the cover copy/ });
   await expect(session.locator("[class*=harnessMark]")).toHaveCSS(
     "width",

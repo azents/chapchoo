@@ -154,8 +154,7 @@ private final class WorkSessionListState {
     do {
       let result = try await active.listWorkSessions(input)
       guard !Task.isCancelled, request == refreshID else { return }
-      sessionCount = max(Int(result.sessionCount), result.sessions.count)
-      let sessionCursor = result.hasNextSessionsBefore ? result.nextSessionsBefore : nil
+      var sessionCursor = result.hasNextSessionsBefore ? result.nextSessionsBefore : nil
       let coordinationCursor =
         result.hasNextCoordinationBefore ? result.nextCoordinationBefore : nil
       switch more {
@@ -168,19 +167,29 @@ private final class WorkSessionListState {
         coordination += result.coordination.filter { !ids.contains($0.eventID) }
         nextCoordination = coordinationCursor
       case nil:
-        let sessionIDs = Set(result.sessions.map(\.sessionID))
+        var refreshed = result.sessions
+        var sessionIDs = Set(refreshed.map(\.sessionID))
+        var cursors = Set<String>()
+        if let oldest = sessions.last?.sessionID {
+          while let cursor = sessionCursor, !sessionIDs.contains(oldest) {
+            guard cursors.insert(cursor).inserted else { throw ClientFailure.invalidResponse }
+            input.sessionsBefore = cursor
+            let page = try await active.listWorkSessions(input)
+            guard !Task.isCancelled, request == refreshID else { return }
+            refreshed += page.sessions.filter { sessionIDs.insert($0.sessionID).inserted }
+            sessionCursor = page.hasNextSessionsBefore ? page.nextSessionsBefore : nil
+          }
+        }
         let eventIDs = Set(result.coordination.map(\.eventID))
-        let retainedSessions =
-          sessions.contains { sessionIDs.contains($0.sessionID) }
-          ? sessions.filter { !sessionIDs.contains($0.sessionID) } : []
         let retainedCoordination =
           coordination.contains { eventIDs.contains($0.eventID) }
           ? coordination.filter { !eventIDs.contains($0.eventID) } : []
-        if retainedSessions.isEmpty { nextSessions = sessionCursor }
+        nextSessions = sessionCursor
         if retainedCoordination.isEmpty { nextCoordination = coordinationCursor }
-        sessions = result.sessions + retainedSessions
+        sessions = refreshed
         coordination = result.coordination + retainedCoordination
       }
+      sessionCount = max(Int(result.sessionCount), sessions.count)
       if more != nil || failedPage == nil {
         failedPage = nil
         error = nil

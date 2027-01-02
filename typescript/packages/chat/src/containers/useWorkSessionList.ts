@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   WorkSessionList as WorkSessionResult,
   WorkSessionRow,
@@ -40,57 +40,99 @@ export function useWorkSessionList({
   basePath = "",
 }: Props) {
   const [result, setResult] = useState<WorkSessionResult>();
-  const [revision, setRevision] = useState(0);
+  const oldestSession = useRef<string | undefined>(undefined);
+  const reload = useRef<() => void>(() => undefined);
   const [failed, setFailed] = useState(false);
   const [failedPage, setFailedPage] = useState<"sessions" | "coordination">();
   const [paging, setPaging] = useState(false);
-  const reload = () => setRevision((value) => value + 1);
   const changes = useChanges();
   const copy = workSessionCopy(locale);
   useEffect(() => {
-    return changes?.observe((change) => {
-      if (affects(change, agentId)) setRevision((value) => value + 1);
-    });
-  }, [agentId, changes]);
+    oldestSession.current = result?.sessions.at(-1)?.sessionId;
+  }, [result]);
   useEffect(() => {
     let current = true;
-    void client
-      .list({ agentId, taskId })
-      .then((result) => {
-        if (!current) return;
-        setResult((previous) => {
-          if (!previous || result.limit === 0) return result;
-          const [sessions, nextSessionsBefore] = mergeCurrent(
-            result.sessions,
-            result.nextSessionsBefore,
-            previous.sessions,
-            previous.nextSessionsBefore,
-            (item) => item.sessionId,
-          );
-          const [coordination, nextCoordinationBefore] = mergeCurrent(
-            result.coordination,
-            result.nextCoordinationBefore,
-            previous.coordination,
-            previous.nextCoordinationBefore,
-            (item) => item.eventId,
-          );
-          return {
-            ...result,
-            sessions,
-            coordination,
-            nextSessionsBefore,
-            nextCoordinationBefore,
-          };
+    let reading = false;
+    let refreshPending = false;
+
+    async function readRange() {
+      const result = await client.list({ agentId, taskId });
+      const sessions = [...result.sessions];
+      const sessionIds = new Set(sessions.map((item) => item.sessionId));
+      const cursors = new Set<string>();
+      let nextSessionsBefore = result.nextSessionsBefore;
+      while (
+        current &&
+        nextSessionsBefore &&
+        oldestSession.current &&
+        !sessionIds.has(oldestSession.current)
+      ) {
+        if (cursors.has(nextSessionsBefore)) {
+          throw new Error("Work sessions cursor did not advance");
+        }
+        cursors.add(nextSessionsBefore);
+        const page = await client.list({
+          agentId,
+          taskId,
+          sessionsBefore: nextSessionsBefore,
         });
-        setFailed(false);
-      })
-      .catch(() => {
-        if (current) setFailed(true);
+        for (const session of page.sessions) {
+          if (sessionIds.has(session.sessionId)) continue;
+          sessionIds.add(session.sessionId);
+          sessions.push(session);
+        }
+        nextSessionsBefore = page.nextSessionsBefore;
+      }
+      if (!current) return;
+      setResult((previous) => {
+        if (!previous || result.limit === 0) return result;
+        const [coordination, nextCoordinationBefore] = mergeCurrent(
+          result.coordination,
+          result.nextCoordinationBefore,
+          previous.coordination,
+          previous.nextCoordinationBefore,
+          (item) => item.eventId,
+        );
+        return {
+          ...result,
+          sessions,
+          coordination,
+          nextSessionsBefore,
+          nextCoordinationBefore,
+        };
       });
+      setFailed(false);
+    }
+
+    async function refresh() {
+      refreshPending = true;
+      if (reading) return;
+      reading = true;
+      try {
+        while (current && refreshPending) {
+          refreshPending = false;
+          try {
+            await readRange();
+          } catch {
+            if (current) setFailed(true);
+          }
+        }
+      } finally {
+        reading = false;
+      }
+    }
+
+    reload.current = () => void refresh();
+    void refresh();
+    const unsubscribe = changes?.observe((change) => {
+      if (affects(change, agentId)) void refresh();
+    });
     return () => {
       current = false;
+      reload.current = () => undefined;
+      unsubscribe?.();
     };
-  }, [agentId, client, revision, taskId]);
+  }, [agentId, changes, client, taskId]);
   async function loadMore(section: "sessions" | "coordination") {
     if (!result || paging) return;
     const sessions = section === "sessions";
@@ -159,7 +201,7 @@ export function useWorkSessionList({
     failed: failed || failedPage != null,
     reload: () => {
       if (failedPage) void loadMore(failedPage);
-      else reload();
+      else reload.current();
     },
     paging,
     loadMore,
