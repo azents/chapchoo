@@ -73,19 +73,16 @@ struct ClientRootView: View {
               if let attempt {
                 if attempt.server.id.scheme == "http" {
                   LocalNetworkActions {
-                    Button("Try Again") { model.connect(attempt) }.buttonStyle(
+                    Button("Try Again") { model.retry(attempt) }.buttonStyle(
                       ChapchooActionStyle())
                   }
                 } else {
-                  Button("Try Again") { model.connect(attempt) }.buttonStyle(ChapchooActionStyle())
+                  Button("Try Again") { model.retry(attempt) }.buttonStyle(ChapchooActionStyle())
                 }
               }
             }
             .chapchooCanvas()
             .toolbar { connectionToolbar }
-            .task(id: scenePhase) {
-              if scenePhase == .active, let attempt { await model.retrySavedMac(attempt) }
-            }
           case .changed(let server):
             ServerChangedView(model: model, server: server, showServers: backToConnections)
           case .workspace:
@@ -117,7 +114,7 @@ struct ClientRootView: View {
           }
         ) {
           if case .unavailable(_, let message) = model.screen {
-            ChapchooRetryNotice(message: message) { model.connect(attempt) }
+            ChapchooRetryNotice(message: message) { model.retry(attempt) }
               .padding(ChapchooTheme.sheetInset)
           } else {
             ChapchooLoading("Connecting to \(attempt.server.name)…")
@@ -149,6 +146,10 @@ struct ClientRootView: View {
       model.notificationRegistration = push.registration
       model.start()
     }
+    .onChange(of: scenePhase, initial: true) {
+      model.setMacRetryActive(scenePhase == .active)
+    }
+    .onDisappear { model.setMacRetryActive(false) }
     .task(id: push.intent?.id) { routeNotification() }
     .task(id: scenePhase == .active ? activeScope : nil) {
       if scenePhase == .active, let activeScope {

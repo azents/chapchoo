@@ -7,6 +7,7 @@ import NIOPosix
 import Observation
 import SwiftProtobuf
 import SwiftUI
+import Synchronization
 import Testing
 
 @testable import Chapchoo
@@ -405,4 +406,102 @@ private func awaitRestoredWorkspace(_ model: ClientModel) async throws -> Active
     }
   }
   throw CancellationError()
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor
+func savedMacRetriesImmediateFailuresWithoutRenderingTheErrorScreen() async throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let storage = RegistryStorage(defaults: defaults)
+  let keychain = SessionKeychain()
+  let registration = MacRegistration(
+    installation: Data(suite.utf8), registration: Data(repeating: 1, count: 32),
+    lane: Data(repeating: 2, count: 32))
+  let account = ConnectedAccount(localID: suite)
+  let origin = try ServerAddress("https://127.0.0.1:1")
+  let destination = VerifiedServer(
+    address: try #require(URL(string: "chapchoo-mac://installation/" + registration.id)),
+    clientOrigin: origin.url, fingerprint: .relayHash(registration.installation), mac: registration)
+  let scope = SessionScope(destination: destination, accountID: account.id)
+  let server = SavedServer(
+    destination: destination, name: "Test Mac", accounts: [account], selectedAccountID: account.id)
+  try storage.write(
+    ConnectionRegistry(
+      servers: [server], selection: SavedSelection(scope: scope, workspaceID: "local")))
+  let access = MacAccess(device: Data(repeating: 3, count: 32), registration: registration)
+  let credential = SessionCredential(mac: access)
+  try keychain.save(credential, to: scope)
+  defer {
+    do { try keychain.remove(scope) } catch { Issue.record(error) }
+  }
+
+  let waits = AsyncStream<(Duration, CheckedContinuation<Void, Never>)>.makeStream()
+  let connected = AsyncStream<Void>.makeStream()
+  defer {
+    waits.continuation.finish()
+    connected.continuation.finish()
+  }
+  let attempts = Mutex(0)
+  let model = ClientModel(
+    storage: storage, keychain: keychain,
+    connectMac: { address, saved, _ in
+      #expect(saved.registration == registration)
+      let number = attempts.withLock {
+        $0 += 1
+        return $0
+      }
+      switch number {
+      case 1: throw PairingFailure.timedOut
+      case 2: throw CancellationError()
+      case 3: throw PairingFailure.relay
+      default:
+        let transport = try await ServerTransport.connect(
+          to: address, resolver: LocalPeerResolver())
+        let connection = VerifiedConnection(transport: transport)
+        await connection.admitMac(destination, team: "local")
+        connected.continuation.yield(())
+        return MacLogin(
+          server: server, account: account, credential: credential, connection: connection)
+      }
+    },
+    retryWait: { duration in
+      await withCheckedContinuation { waits.continuation.yield((duration, $0)) }
+    })
+  defer { model.setMacRetryActive(false) }
+  var timers = waits.stream.makeAsyncIterator()
+  model.setMacRetryActive(true)
+  model.start()
+  let first = try #require(await timers.next())
+  #expect(first.0 == .seconds(1))
+  guard case .unavailable(_, let timeout) = model.screen else {
+    first.1.resume()
+    Issue.record("Expected a Mac timeout.")
+    return
+  }
+  #expect(timeout == PairingFailure.timedOut.errorDescription)
+  first.1.resume()
+  let second = try #require(await timers.next())
+  #expect(second.0 == .seconds(2))
+  guard case .unavailable(let attempt?, _) = model.screen else {
+    second.1.resume()
+    Issue.record("A transport cancellation left the connection loading.")
+    return
+  }
+  model.retry(attempt)
+  let manual = try #require(await timers.next())
+  #expect(manual.0 == .seconds(1))
+  second.1.resume()
+  model.setMacRetryActive(false)
+  manual.1.resume()
+  model.setMacRetryActive(true)
+  let resumed = try #require(await timers.next())
+  #expect(resumed.0 == .seconds(1))
+  resumed.1.resume()
+  var ready = connected.stream.makeAsyncIterator()
+  _ = await ready.next()
+  let active = try await awaitRestoredWorkspace(model)
+  #expect(active.scope == scope)
+  #expect(attempts.withLock { $0 } == 4)
+  await active.connection.close()
 }

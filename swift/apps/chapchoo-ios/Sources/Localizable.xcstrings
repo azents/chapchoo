@@ -3608,24 +3608,112 @@
         }
       }
     },
-    "Cannot reach this Mac. Check that Chapchoo is open and remote access is on." : {
+    "The saved pairing for this Mac is missing or invalid. Pair this Mac again." : {
       "localizations" : {
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac에 연결할 수 없습니다. 찹츄가 실행 중이고 원격 접근이 켜져 있는지 확인하세요."
+            "value" : "이 Mac의 페어링 정보가 없거나 유효하지 않습니다. Mac을 다시 페어링하세요."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Macに接続できません。Chapchooが開いており、リモートアクセスが有効か確認してください。"
+            "value" : "このMacのペアリング情報がないか、無効です。もう一度ペアリングしてください。"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac inaccessible. Vérifiez que Chapchoo est ouvert et l’accès à distance activé."
+            "value" : "Les données de jumelage de ce Mac sont absentes ou invalides. Jumelez-le à nouveau."
+          }
+        }
+      }
+    },
+    "The pairing key is damaged. Remove this Mac from Servers before pairing again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링 키가 손상됐습니다. 서버 목록에서 이 Mac을 제거한 후 다시 페어링하세요."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングキーが破損しています。サーバー一覧からこのMacを削除してから、もう一度ペアリングしてください。"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de jumelage est endommagée. Retirez ce Mac de la liste des serveurs avant de le jumeler à nouveau."
+          }
+        }
+      }
+    },
+    "Could not establish a secure connection to the Mac through the relay." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중계 서버를 통해 Mac과 보안 연결을 맺지 못했습니다."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中継サーバー経由でMacへの安全な接続を確立できませんでした。"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’établir une connexion sécurisée au Mac via le relais."
+          }
+        }
+      }
+    },
+    "The connection to the Mac timed out. Try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 연결 시간이 초과됐습니다. 다시 시도하세요."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Macへの接続がタイムアウトしました。もう一度お試しください。"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion au Mac a expiré. Réessayez."
+          }
+        }
+      }
+    },
+    "Could not verify the pairing with this Mac. Try again." : {
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac과의 페어링을 확인하지 못했습니다. 다시 시도하세요."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このMacとのペアリングを確認できませんでした。もう一度お試しください。"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de vérifier le jumelage avec ce Mac. Réessayez."
           }
         }
       }

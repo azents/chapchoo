@@ -42,8 +42,14 @@ an explicit restart offers Resume. Runtime installation remains on the Mac.
 When a live channel closes, the phone keeps the open conversation and draft
 in scope and disables sending until reconnection. A cold launch requires a
 fresh proof. Only verified removal matching the saved registration clears
-its credentials and scoped reads automatically. A connection failure offers
-retry and switching.
+its credentials and scoped reads automatically.
+
+When opening a saved Mac fails, the [connection model](../../../../swift/apps/chapchoo-ios/Sources/Features/Connections/ClientModel.swift)
+schedules retries while the app is active. The delay doubles from one second
+to a maximum of 30 seconds. Manual retry starts immediately and resets the
+delay. Switching destinations cancels the pending retry. Missing or mismatched
+pairing credentials require pairing again. The failure screen distinguishes
+a timeout, a secure connection failure and a pairing verification failure.
 
 ## Chat notifications
 

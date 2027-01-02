@@ -72,7 +72,7 @@ final class RelayPipe: Sendable {
     let (events, result) = AsyncThrowingStream<Event, any Error>.makeStream()
     let timeout = Task {
       try await Task.sleep(for: .seconds(20))
-      result.finish(throwing: ClientFailure.unavailable)
+      result.finish(throwing: PairingFailure.timedOut)
     }
     defer {
       timeout.cancel()
@@ -111,7 +111,7 @@ final class RelayPipe: Sendable {
         connection.stateUpdateHandler = { state in
           switch state {
           case .ready: result.yield(.secure)
-          case .failed, .cancelled, .waiting: result.finish(throwing: ClientFailure.unavailable)
+          case .failed, .cancelled, .waiting: result.finish(throwing: PairingFailure.relay)
           default: break
           }
         }
