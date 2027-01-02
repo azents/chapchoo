@@ -7,7 +7,7 @@ use chapchoo_service::{
     WorkTimelineRead,
 };
 
-const WORK_LIST_PAGE: usize = 24;
+const WORK_LIST_PAGE: u16 = 24;
 
 fn scope(value: &wire::AgentTaskRequest) -> TaskOwnerScope<'_> {
     TaskOwnerScope {
@@ -48,7 +48,8 @@ impl TaskClient<'_> {
             agent_id: &value.agent_id,
             task_id: &value.task_id,
         };
-        let fetch_limit = WORK_LIST_PAGE as i64 + 1;
+        let fetch_limit = i64::from(WORK_LIST_PAGE) + 1;
+        let page_size = usize::from(WORK_LIST_PAGE);
         let (mut sessions, session_count) = self
             .service
             .list_owner_work_sessions(
@@ -77,11 +78,11 @@ impl TaskClient<'_> {
             .await
             .map_err(status)?;
         let next_sessions_before =
-            (sessions.len() > WORK_LIST_PAGE).then(|| sessions[WORK_LIST_PAGE - 1].id.clone());
-        sessions.truncate(WORK_LIST_PAGE);
-        let next_coordination_before = (coordination.len() > WORK_LIST_PAGE)
-            .then(|| coordination[WORK_LIST_PAGE - 1].event_id());
-        coordination.truncate(WORK_LIST_PAGE);
+            (sessions.len() > page_size).then(|| sessions[page_size - 1].id.clone());
+        sessions.truncate(page_size);
+        let next_coordination_before =
+            (coordination.len() > page_size).then(|| coordination[page_size - 1].event_id());
+        coordination.truncate(page_size);
         Ok(Response::new(wire::WorkSessionList {
             sessions: sessions.into_iter().map(row).collect(),
             limit,

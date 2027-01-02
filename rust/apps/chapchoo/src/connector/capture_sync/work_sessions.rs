@@ -144,9 +144,15 @@ impl WorkSessions {
                 state
                     .settle_unopened(&mut client, &last.source, &last.key)
                     .await?;
-                state
-                    .reconcile(&mut client, &last.source, &last.key, &closed)
-                    .await
+                while state.active.values().any(|worker| worker.confirmed_exit) {
+                    state
+                        .reconcile(&mut client, &last.source, &last.key, &closed)
+                        .await?;
+                    if state.active.values().any(|worker| worker.confirmed_exit) {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                Ok::<(), AppError>(())
             };
             if !matches!(
                 tokio::time::timeout(Duration::from_secs(5), settle).await,
@@ -409,12 +415,24 @@ impl State {
                     Err(_) => false,
                 };
             }
-            if worker.thread_registered
-                && worker.publish_capture(client, key).await.is_err()
-                && !worker.confirmed_exit
-            {
-                tracing::debug!("Work session capture will resume from its acknowledged position");
-                continue;
+            if worker.thread_registered {
+                match worker.publish_capture(client, key).await {
+                    Err(_) => {
+                        tracing::debug!(
+                            "Work session capture will resume from its acknowledged position"
+                        );
+                        continue;
+                    }
+                    Ok(false)
+                        if worker.confirmed_exit
+                            || worker.stop_requested
+                            || worker.outcome.is_some()
+                            || worker.session.is_closed() =>
+                    {
+                        continue;
+                    }
+                    Ok(_) => {}
+                }
             }
             if worker.confirmed_exit
                 && matches!(
@@ -765,18 +783,18 @@ impl Running {
         Ok(())
     }
 
-    /// Publish contiguous records before interpreting terminal observations.
+    /// Publish one contiguous batch. True means the acknowledged cursor reached EOF.
     async fn publish_capture(
         &mut self,
         client: &mut ConnectorCaptureClient<Channel>,
         key: &BearerSecret,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let capture = self.session.capture();
         let snapshot = capture.snapshot()?;
         let mut pass = capture.begin(&snapshot, self.cursor.as_ref())?;
         for _ in 0..16 {
             let Some(event) = pass.next_event()? else {
-                break;
+                return Ok(true);
             };
             send_event(client, key, &self.generation, &snapshot, &event).await?;
             self.cursor = Some(event.position.clone());
@@ -801,7 +819,7 @@ impl Running {
                 self.outcome_reported = false;
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 

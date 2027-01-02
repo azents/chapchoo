@@ -913,6 +913,7 @@ struct StopAllAgentWorkButton: View {
   @State private var stopping = false
   @State private var error: String?
   @State private var requestID: String?
+  @State private var availabilityError: String?
 
   var body: some View {
     Group {
@@ -921,6 +922,11 @@ struct StopAllAgentWorkButton: View {
           .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           .disabled(stopping)
         if let error { ChapchooNotice(message: error) }
+      } else if let availabilityError {
+        VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+          Text("Stop All Work").font(.subheadline.weight(.semibold))
+          ChapchooRetryNotice(message: availabilityError) { Task { await loadAvailability() } }
+        }
       }
     }
     .confirmationDialog(
@@ -930,11 +936,25 @@ struct StopAllAgentWorkButton: View {
       Button("Stop All Work", role: .destructive) { Task { await stop() } }
     }
     .task(id: agentID) {
-      var request = Chapchoo_Computers_AgentRequest()
-      request.agentID = agentID
-      if let setting = try? await active.getWorkSessionLimit(request), !Task.isCancelled {
-        supported = setting.limit > 0
-      }
+      await loadAvailability()
+    }
+  }
+
+  private func loadAvailability() async {
+    availabilityError = nil
+    var request = Chapchoo_Computers_AgentRequest()
+    request.agentID = agentID
+    do {
+      let setting = try await active.getWorkSessionLimit(request)
+      try Task.checkCancellation()
+      supported = setting.limit > 0
+    } catch is CancellationError {
+      return
+    } catch let failure as RPCError where failure.code == .unimplemented {
+      supported = false
+    } catch {
+      supported = false
+      availabilityError = ClientModel.message(error)
     }
   }
 

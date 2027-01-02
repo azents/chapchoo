@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@mantine/core";
+import { Button, Stack, Text } from "@mantine/core";
 import {
   ConfirmationDialog,
   type ConfirmationState,
 } from "@chapchoo/ui/ConfirmationDialog";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import type { WorkSessionClient } from "./agentTaskClient";
 import { workSessionCopy } from "./workSessionCopy";
 
@@ -21,7 +22,10 @@ export function WorkSessionStopAll({
   cancel: string;
 }) {
   const copy = workSessionCopy(locale);
-  const [supported, setSupported] = useState(false);
+  const [availability, setAvailability] = useState<
+    "loading" | "available" | "unsupported" | "failed"
+  >("loading");
+  const [attempt, setAttempt] = useState(0);
   const [opened, setOpened] = useState(false);
   const [confirmation, setConfirmation] = useState<ConfirmationState>({
     type: "READY",
@@ -32,15 +36,16 @@ export function WorkSessionStopAll({
     void client
       .getLimit({ agentId })
       .then((setting) => {
-        if (active) setSupported(setting.limit > 0);
+        if (active)
+          setAvailability(setting.limit > 0 ? "available" : "unsupported");
       })
       .catch(() => {
-        if (active) setSupported(false);
+        if (active) setAvailability("failed");
       });
     return () => {
       active = false;
     };
-  }, [agentId, client]);
+  }, [agentId, client, attempt]);
 
   async function stop() {
     if (confirmation.type === "PENDING") return;
@@ -56,7 +61,22 @@ export function WorkSessionStopAll({
     }
   }
 
-  if (!supported) return null;
+  if (availability === "failed") {
+    return (
+      <Stack gap="xs">
+        <Text fw={600}>{copy.stopAll}</Text>
+        <RetryNotice
+          message={copy.loadError}
+          retryLabel={copy.reload}
+          onRetry={() => {
+            setAvailability("loading");
+            setAttempt((previous) => previous + 1);
+          }}
+        />
+      </Stack>
+    );
+  }
+  if (availability !== "available") return null;
   return (
     <>
       <Button variant="default" onClick={() => setOpened(true)}>

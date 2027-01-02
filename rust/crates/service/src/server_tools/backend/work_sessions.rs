@@ -102,18 +102,19 @@ impl Tool {
                 )
             }
             Self::Inspect(v) => {
-                const PAGE_SIZE: usize = 24;
+                const PAGE_SIZE: u16 = 24;
                 let mut sessions = conversation
                     .inspect_work_sessions(
                         route,
                         &v.task_id,
                         v.before.as_deref(),
-                        PAGE_SIZE as i64 + 1,
+                        i64::from(PAGE_SIZE) + 1,
                     )
                     .await?;
+                let page_size = usize::from(PAGE_SIZE);
                 let next_before =
-                    (sessions.len() > PAGE_SIZE).then(|| sessions[PAGE_SIZE - 1].id.clone());
-                sessions.truncate(PAGE_SIZE);
+                    (sessions.len() > page_size).then(|| sessions[page_size - 1].id.clone());
+                sessions.truncate(page_size);
                 (
                     "Work sessions retrieved.",
                     json!({"sessions":sessions,"next_before":next_before}),

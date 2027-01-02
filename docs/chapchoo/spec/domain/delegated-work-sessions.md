@@ -61,6 +61,10 @@ Confirmed worker or execution retirement releases its slot and retains any
 unknown delivery evidence. The main Agent receives a private interruption
 report when the exit was unexpected.
 
+When a worker process exits during reconciliation, the Connector keeps its
+capture cursor until it has published the remaining events. The recorded turn
+result takes precedence over the interruption inferred from exit alone.
+
 Main Chat Stop targets the observed main turn. The session composer Stop
 targets the selected worker or its queued start. Stop All Work is available
 in Agent Activity and records the worker fence

@@ -41,6 +41,14 @@ test.beforeEach(async ({ page }) => {
         ).finish(),
       );
     }
+    if (json.operation === "work_get_limit") {
+      return taskResponse(
+        route,
+        tasks.WorkSessionLimitStatus.encode(
+          tasks.WorkSessionLimitStatus.create(),
+        ).finish(),
+      );
+    }
     expect(json.operation).toBe("list");
     await taskResponse(
       route,
@@ -1463,12 +1471,17 @@ test("opens a task report while the transcript is idle", async ({
   );
   let listFailed = false;
   let instructionSettled = false;
+  let stopLookupFailed = false;
   await page.route(taskRpc, async (route) => {
     const payload = route.request().postDataJSON() as {
       json: { operation: string; payload: number[] };
     };
     switch (payload.json.operation) {
       case "work_get_limit":
+        if (!stopLookupFailed) {
+          stopLookupFailed = true;
+          return route.fulfill({ status: 503, body: "Fixture offline" });
+        }
         return taskResponse(
           route,
           tasks.WorkSessionLimitStatus.encode({
@@ -1701,6 +1714,7 @@ test("opens a task report while the transcript is idle", async ({
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Keep typing");
   await page.getByRole("button", { name: /^Activity: / }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(
     page.getByRole("button", { name: "Stop all work" }),
   ).toBeVisible();
