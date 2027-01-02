@@ -1,3 +1,7 @@
+import {
+  AgentTaskPage,
+  WorkSessionLiveApprovals,
+} from "@chapchoo/rpc-client/wire/computers";
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { installChatChanges, notifyChatChange } from "./chatChangeFixture";
@@ -73,6 +77,22 @@ test("current execution controls thinking across idle, attention, read failure a
       case "conversations.model":
         value = {};
         break;
+      case "computers.tasks.command": {
+        const { json } = route.request().postDataJSON() as {
+          json: { operation: string };
+        };
+        if (json.operation === "work_approvals") {
+          value = Array.from(
+            WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+          );
+        } else {
+          expect(json.operation).toBe("list");
+          value = Array.from(
+            AgentTaskPage.encode({ tasks: [], attention: 0 }).finish(),
+          );
+        }
+        break;
+      }
       default:
         unexpected.push(method ?? route.request().url());
         await route.abort();

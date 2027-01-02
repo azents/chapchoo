@@ -30,9 +30,16 @@ test.beforeEach(async ({ page }) => {
       }),
   );
   await page.route(taskRpc, async (route) => {
-    expect(route.request().postDataJSON()).toMatchObject({
-      json: { operation: "list" },
-    });
+    const { json } = route.request().postDataJSON() as {
+      json: { operation: string };
+    };
+    if (json.operation === "work_approvals") {
+      return taskResponse(
+        route,
+        tasks.WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+      );
+    }
+    expect(json.operation).toBe("list");
     await taskResponse(
       route,
       tasks.AgentTaskPage.encode({ tasks: [], attention: 0 }).finish(),
@@ -1436,9 +1443,27 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
   });
   await page.route(taskRpc, async (route) => {
     const payload = route.request().postDataJSON() as {
-      json: { operation: string };
+      json: { operation: string; payload: number[] };
     };
     switch (payload.json.operation) {
+      case "work_approvals":
+        return taskResponse(
+          route,
+          tasks.WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+        );
+      case "work_list":
+        expect(
+          tasks.AgentTaskRequest.decode(Uint8Array.from(payload.json.payload)),
+        ).toMatchObject({ agentId: "agent", taskId: "cover-task" });
+        return taskResponse(
+          route,
+          tasks.WorkSessionList.encode({
+            sessions: [],
+            limit: 5,
+            isDefaultLimit: true,
+            coordination: [],
+          }).finish(),
+        );
       case "list":
         return taskResponse(
           route,
