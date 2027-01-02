@@ -417,6 +417,20 @@ impl State {
             }
             if worker.thread_registered {
                 match worker.publish_capture(client, key).await {
+                    Err(error)
+                        if worker.confirmed_exit
+                            && matches!(
+                                error.downcast_ref::<chapchoo_harness::Error>(),
+                                Some(
+                                    chapchoo_harness::Error::CaptureCorrupt
+                                        | chapchoo_harness::Error::CaptureConflict
+                                )
+                            ) =>
+                    {
+                        tracing::warn!(
+                            "Stopped draining an invalid capture after confirmed worker exit"
+                        );
+                    }
                     Err(_) => {
                         tracing::debug!(
                             "Work session capture will resume from its acknowledged position"
