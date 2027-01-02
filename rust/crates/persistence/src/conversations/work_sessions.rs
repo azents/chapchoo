@@ -80,6 +80,32 @@ macro_rules! check_task_scope {
     };
 }
 
+macro_rules! check_main_source {
+    ($store:expr, $connection:expr, $dialect:expr, $source:expr, $conversation:expr, $agent:expr) => {{
+        let conversation = EntityId::from_dto(EntityKind::Conversation, $conversation)?;
+        admit_agent_task!(
+            $store, $connection, $dialect,
+            AgentTaskAuthority::WorkingAgent { source: $source, conversation_id: $conversation },
+            $agent
+        );
+        diesel::sql_query($dialect.query(
+            "SELECT conversation_id AS id FROM agent_conversations WHERE agent_id=? AND conversation_id=?",
+        ))
+        .bind::<IdentitySql, _>($agent)
+        .bind::<IdentitySql, _>(conversation)
+        .get_result::<LockedTeam>($connection)
+        .await
+        .optional()?
+        .ok_or(StoreError::NotFound)?;
+    }};
+}
+
+mod executions;
+pub use executions::{
+    ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission,
+    WorkSessionRoute, WorkSessionTerminal,
+};
+
 fn validate_assignment(
     request_id: &str,
     assignment: &WorkSessionAssignment<'_>,
@@ -119,27 +145,13 @@ impl Store {
         validate_assignment(request_id, &assignment)?;
         let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
         let task = EntityId::from_dto(EntityKind::AgentTask, scope.task_id)?;
-        let conversation = EntityId::from_dto(EntityKind::Conversation, main_conversation_id)?;
         let payload = serde_json::to_vec(&assignment).map_err(|_| StoreError::InvalidInput)?;
         let fingerprint = payload_fingerprint(
             "work-session-assignment-v1",
             &[scope.task_id.as_bytes(), &payload],
         );
         operation!(self, notify Agent(scope.agent_id), |connection, dialect| {
-            admit_agent_task!(
-                self, connection, dialect,
-                AgentTaskAuthority::WorkingAgent { source, conversation_id: main_conversation_id },
-                agent
-            );
-            diesel::sql_query(dialect.query(
-                "SELECT conversation_id AS id FROM agent_conversations WHERE agent_id=? AND conversation_id=?",
-            ))
-            .bind::<IdentitySql, _>(agent)
-            .bind::<IdentitySql, _>(conversation)
-            .get_result::<LockedTeam>(connection)
-            .await
-            .optional()?
-            .ok_or(StoreError::NotFound)?;
+            check_main_source!(self, connection, dialect, source, main_conversation_id, agent);
             check_task_scope!(connection, dialect, agent, task);
 
             let original = diesel::sql_query(dialect.query(
@@ -165,8 +177,9 @@ impl Store {
             let session_id = EntityId::generate(created_at)?;
             diesel::sql_query(dialect.query(
                 "INSERT INTO work_session_assignments
-                    (id,agent_id,task_id,request_id,request_fingerprint,created_at)
-                 VALUES (?,?,?,?,?,?)",
+                    (id,agent_id,task_id,request_id,request_fingerprint,created_at,arrival)
+                 SELECT ?,?,?,?,?,?,COALESCE(MAX(arrival),0)+1
+                 FROM work_session_assignments WHERE agent_id=?",
             ))
             .bind::<IdentitySql, _>(assignment_id)
             .bind::<IdentitySql, _>(agent)
@@ -174,6 +187,7 @@ impl Store {
             .bind::<Text, _>(request_id)
             .bind::<Binary, _>(fingerprint.as_slice())
             .bind::<BigInt, _>(created_at)
+            .bind::<IdentitySql, _>(agent)
             .execute(connection)
             .await?;
             let row = diesel::sql_query(dialect.query(

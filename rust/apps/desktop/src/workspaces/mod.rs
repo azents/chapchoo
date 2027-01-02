@@ -474,15 +474,77 @@ impl Catalog {
 struct RuntimeOwner {
     execution: String,
     desktop: chapchoo_harness::MacProcess,
-    child: Option<chapchoo_harness::MacProcess>,
+    #[serde(rename = "child")]
+    children: Option<RuntimeChildren>,
+}
+
+// Keep the historical scalar when there is one child. An older Desktop
+// must fail to open the catalog when several live children are recorded.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum RuntimeChildren {
+    One(chapchoo_harness::MacProcess),
+    Many(Vec<chapchoo_harness::MacProcess>),
 }
 
 impl RuntimeOwner {
-    fn exited(&self, expected: &str) -> bool {
-        self.execution == expected
-            && self.desktop.exited()
-            && self.child.is_none_or(|child| child.exited())
+    fn children(&self) -> &[chapchoo_harness::MacProcess] {
+        match &self.children {
+            None => &[],
+            Some(RuntimeChildren::One(child)) => std::slice::from_ref(child),
+            Some(RuntimeChildren::Many(children)) => children,
+        }
     }
+
+    fn children_exited(&self) -> bool {
+        self.children().iter().all(|child| child.exited())
+    }
+
+    fn exited(&self, expected: &str) -> bool {
+        self.execution == expected && self.desktop.exited() && self.children_exited()
+    }
+
+    fn record_child(&mut self, child: chapchoo_harness::MacProcess) {
+        let mut children = self
+            .children()
+            .iter()
+            .copied()
+            .filter(|existing| !existing.exited() && *existing != child)
+            .collect::<Vec<_>>();
+        children.push(child);
+        self.children = Some(match children.as_slice() {
+            [only] => RuntimeChildren::One(*only),
+            _ => RuntimeChildren::Many(children),
+        });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn runtime_catalog_checks_every_child_and_reads_legacy_records() -> Result<()> {
+    let live = chapchoo_harness::MacProcess::current().map_err(|_| blocked())?;
+    let mut old_process = serde_json::to_value(live)?;
+    old_process["started_seconds"] = serde_json::json!(0);
+    let exited = serde_json::from_value(old_process.clone())?;
+    let original = serde_json::json!({
+        "execution": "fixture",
+        "desktop": old_process,
+        "child": live,
+    });
+    let mut owner: RuntimeOwner = serde_json::from_value(original.clone())?;
+    assert!(!owner.exited("fixture"));
+    assert_eq!(serde_json::to_value(&owner)?, original);
+
+    owner.children = Some(RuntimeChildren::Many(vec![exited, live]));
+    let mut reloaded: RuntimeOwner = serde_json::from_value(serde_json::to_value(&owner)?)?;
+    assert_eq!(reloaded.children(), &[exited, live]);
+    assert!(!reloaded.exited("fixture"));
+    reloaded.record_child(live);
+    assert_eq!(reloaded.children(), &[live]);
+    reloaded.children = Some(RuntimeChildren::Many(vec![exited, exited]));
+    assert!(reloaded.exited("fixture"));
+    assert!(!reloaded.exited("newer-execution"));
+    Ok(())
 }
 
 impl Binding {
@@ -531,8 +593,7 @@ pub(crate) fn track_runtime(
         || binding
             .runtime
             .as_ref()
-            .and_then(|r| r.child)
-            .is_some_and(|p| !p.exited())
+            .is_some_and(|runtime| !runtime.children_exited())
     {
         return Err(blocked());
     }
@@ -543,7 +604,7 @@ pub(crate) fn track_runtime(
     owner.state.bindings[index].runtime = Some(RuntimeOwner {
         execution: execution.clone(),
         desktop,
-        child: None,
+        children: None,
     });
     owner.save()?;
     let data = data.to_owned();
@@ -555,13 +616,9 @@ pub(crate) fn track_runtime(
             .iter_mut()
             .find(|b| b.reference == reference)
             .and_then(|b| b.runtime.as_mut())
-            .filter(|r| {
-                r.execution == execution
-                    && r.desktop == desktop
-                    && r.child.is_none_or(|p| p.exited())
-            })
+            .filter(|r| r.execution == execution && r.desktop == desktop)
             .ok_or(chapchoo_harness::Error::Storage)?;
-        runtime.child = Some(child);
+        runtime.record_child(child);
         owner.save().map_err(|_| chapchoo_harness::Error::Storage)
     }))
 }
@@ -889,7 +946,7 @@ mod tests {
             .runtime
             .as_mut()
             .ok_or_else(blocked)?;
-        runtime.child = Some(runtime.desktop);
+        runtime.children = Some(RuntimeChildren::One(runtime.desktop));
         let mut former = serde_json::to_value(runtime.desktop)?;
         former["started_seconds"] = serde_json::json!(0);
         runtime.desktop = serde_json::from_value(former)?;
@@ -901,7 +958,7 @@ mod tests {
             .runtime
             .as_mut()
             .ok_or_else(blocked)?;
-        runtime.child = Some(runtime.desktop);
+        runtime.children = Some(RuntimeChildren::One(runtime.desktop));
         owner.save()?;
         drop(owner);
 

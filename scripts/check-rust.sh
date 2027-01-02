@@ -105,7 +105,7 @@ allowed = {
         "chapchoo-rpc", "chapchoo-mail", "chapchoo-openai-auth", "chapchoo-kubernetes", "chapchoo-docker", "chapchoo-harness", "clap", "tokio", "tokio-stream", "tokio-util",
         "tonic", "tonic-health", "tracing", "tracing-subscriber", "thiserror", "zeroize",
         "url", "base64", "tempfile", "chapchoo-protocol", "prost-types", "nix",
-        "kube", "k8s-openapi", "tower", "http", "http-body-util", "serde_json",
+        "kube", "k8s-openapi", "tower", "http", "http-body-util", "serde", "serde_json",
         "rmcp", "hyper", "hyper-util", "reqwest", "rustls", "aws-sdk-s3", "jiff",
     },
 }

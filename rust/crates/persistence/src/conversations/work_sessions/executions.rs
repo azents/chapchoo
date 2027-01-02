@@ -1,0 +1,543 @@
+//! Fences native launch authorization and retains the outcome of each worker execution.
+
+use super::*;
+use crate::conversations::authority::connector;
+
+const RESERVATION_MS: i64 = 15_000;
+
+#[derive(Clone, Copy)]
+pub struct WorkSessionRoute<'a> {
+    pub source: &'a ConnectorSource<'a>,
+    pub agent_id: &'a str,
+    pub main_conversation_id: &'a str,
+}
+
+impl fmt::Debug for WorkSessionRoute<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("WorkSessionRoute([REDACTED])")
+    }
+}
+
+pub struct ReservedWorkSession {
+    pub id: String,
+    pub generation: String,
+    pub task_id: String,
+    pub title: String,
+    pub goal: String,
+    pub handover: Option<String>,
+    pub requested_directory: Option<String>,
+}
+
+impl fmt::Debug for ReservedWorkSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ReservedWorkSession([REDACTED])")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkSessionLaunchAdmission {
+    Granted,
+    AlreadyAdmitted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkSessionTerminal {
+    Finished,
+    Failed,
+    Uncertain,
+    Stopped,
+}
+
+impl WorkSessionTerminal {
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Finished => "FINISHED",
+            Self::Failed => "FAILED",
+            Self::Uncertain => "UNCERTAIN",
+            Self::Stopped => "STOPPED",
+        }
+    }
+}
+
+#[derive(diesel::QueryableByName)]
+struct PendingStart {
+    #[diesel(sql_type = IdentitySql)]
+    id: EntityId,
+    #[diesel(sql_type = IdentitySql)]
+    task_id: EntityId,
+    #[diesel(sql_type = Text)]
+    title: String,
+    #[diesel(sql_type = Text)]
+    goal: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    handover: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    requested_directory: Option<String>,
+}
+
+#[derive(diesel::QueryableByName)]
+struct GenerationRow {
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = BigInt)]
+    lease_until: i64,
+    #[diesel(sql_type = IdentitySql)]
+    session_id: EntityId,
+    #[diesel(sql_type = Nullable<Text>)]
+    thread_id: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    snapshot_id: Option<String>,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    stop_requested_at: Option<i64>,
+}
+
+#[derive(diesel::QueryableByName)]
+struct Count {
+    #[diesel(sql_type = BigInt)]
+    total: i64,
+}
+
+#[derive(diesel::QueryableByName)]
+struct CaptureReceipt {
+    #[diesel(sql_type = Text)]
+    occurrence: String,
+    #[diesel(sql_type = Binary)]
+    fingerprint: Vec<u8>,
+}
+
+macro_rules! checked_route {
+    ($store:expr, $connection:expr, $dialect:expr, $route:expr, $agent:expr) => {{
+        let route = $route;
+        check_main_source!(
+            $store,
+            $connection,
+            $dialect,
+            route.source,
+            route.main_conversation_id,
+            $agent
+        );
+        let context = connector!($connection, $dialect, route.source);
+        if !context.work_sessions {
+            return Err(StoreError::InvalidTransition);
+        }
+        context
+    }};
+}
+
+macro_rules! checked_generation {
+    ($store:expr, $connection:expr, $dialect:expr, $route:expr, $agent:expr, $generation:expr) => {{
+        let context = checked_route!($store, $connection, $dialect, $route, $agent);
+        let connection_id =
+            EntityId::from_dto(EntityKind::Connection, $route.source.connection_id)?;
+        diesel::sql_query($dialect.query(
+            "SELECT e.session_id,e.state,e.lease_until,e.thread_id,e.snapshot_id,e.stop_requested_at
+             FROM work_session_executions e
+             JOIN work_sessions s ON s.id=e.session_id
+             JOIN work_session_assignments a ON a.id=s.assignment_id
+             WHERE e.id=? AND a.agent_id=? AND e.execution_id=? AND e.connection_id=?",
+        ))
+        .bind::<IdentitySql, _>($generation)
+        .bind::<IdentitySql, _>($agent)
+        .bind::<IdentitySql, _>(context._execution_id)
+        .bind::<IdentitySql, _>(connection_id)
+        .get_result::<GenerationRow>($connection)
+        .await
+        .optional()?
+        .ok_or(StoreError::NotFound)?
+    }};
+}
+
+mod requests;
+pub use requests::{WorkRequestObservation, WorkRequestOwnerScope};
+
+impl Store {
+    /// Hold a capacity slot. This reservation alone grants no native action.
+    pub async fn reserve_work_session(
+        &self,
+        route: WorkSessionRoute<'_>,
+    ) -> Result<Option<ReservedWorkSession>, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let connection_id = EntityId::from_dto(EntityKind::Connection, route.source.connection_id)?;
+        operation!(self, notify_after events, |connection, dialect| {
+            let context = checked_route!(self, connection, dialect, route, agent);
+            let now = crate::directory::database_now!(connection, dialect);
+            let expired = diesel::sql_query(dialect.query(
+                "DELETE FROM work_session_executions
+                 WHERE state='RESERVED' AND lease_until<=? AND session_id IN (
+                   SELECT s.id FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                   WHERE a.agent_id=?
+                 )",
+            ))
+            .bind::<BigInt, _>(now)
+            .bind::<IdentitySql, _>(agent)
+            .execute(connection)
+            .await?;
+            if expired != 0 {
+                events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
+            }
+            let occupancy = diesel::sql_query(dialect.query(
+                "SELECT CAST(count(*) AS BIGINT) AS total
+                 FROM work_session_executions e
+                 JOIN work_sessions s ON s.id=e.session_id
+                 JOIN work_session_assignments a ON a.id=s.assignment_id
+                 WHERE a.agent_id=? AND e.state IN ('RESERVED','STARTING','RUNNING','UNCERTAIN')",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<Count>(connection)
+            .await?;
+            let limit = diesel::sql_query(dialect.query(
+                "SELECT maximum FROM agent_work_session_limits WHERE agent_id=?",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<SessionLimit>(connection)
+            .await
+            .optional()?
+            .map_or(i64::from(DEFAULT_WORK_SESSION_LIMIT), |limit| limit.maximum);
+            if occupancy.total >= limit {
+                return Ok(None);
+            }
+            let eligible = diesel::sql_query(dialect.query(
+                "SELECT s.id,a.task_id,s.title,s.goal,s.handover,s.requested_directory
+                 FROM work_sessions s
+                 JOIN work_session_assignments a ON a.id=s.assignment_id
+                 JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
+                 WHERE a.agent_id=? AND t.state='ACTIVE'
+                   AND NOT EXISTS (SELECT 1 FROM work_session_executions e WHERE e.session_id=s.id)
+                 ORDER BY a.arrival,s.id LIMIT 1",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<PendingStart>(connection)
+            .await
+            .optional()?;
+            let Some(eligible) = eligible else { return Ok(None) };
+            let generation = EntityId::generate(now)?;
+            let deadline = now.checked_add(RESERVATION_MS).ok_or(StoreError::Integrity)?;
+            diesel::sql_query(dialect.query(
+                "INSERT INTO work_session_executions (id,session_id,execution_id,connection_id,state,lease_until)
+                 VALUES (?,?,?,?,'RESERVED',?)",
+            ))
+            .bind::<IdentitySql, _>(generation)
+            .bind::<IdentitySql, _>(eligible.id)
+            .bind::<IdentitySql, _>(context._execution_id)
+            .bind::<IdentitySql, _>(connection_id)
+            .bind::<BigInt, _>(deadline)
+            .execute(connection)
+            .await?;
+            events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
+            Ok(Some(ReservedWorkSession {
+                id: eligible.id.to_dto(EntityKind::WorkSession),
+                generation: generation.to_dto(EntityKind::WorkSessionExecution),
+                task_id: eligible.task_id.to_dto(EntityKind::AgentTask),
+                title: eligible.title,
+                goal: eligible.goal,
+                handover: eligible.handover,
+                requested_directory: eligible.requested_directory,
+            }))
+        })
+    }
+
+    /// Authorize one attempt. Replaying the receipt supplies no second launch grant.
+    pub async fn begin_work_session(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+    ) -> Result<WorkSessionLaunchAdmission, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        operation!(self, notify_after events, |connection, dialect| {
+            let stored = checked_generation!(self, connection, dialect, route, agent, generation);
+            if stored.state != "RESERVED" {
+                return Ok(WorkSessionLaunchAdmission::AlreadyAdmitted);
+            }
+            let now = crate::directory::database_now!(connection, dialect);
+            if stored.lease_until <= now {
+                return Err(StoreError::InvalidTransition);
+            }
+            diesel::sql_query(dialect.query(
+                "SELECT t.id FROM agent_tasks t
+                 JOIN work_session_assignments a ON a.task_id=t.id AND a.agent_id=t.agent_id
+                 JOIN work_sessions s ON s.assignment_id=a.id
+                 WHERE s.id=? AND t.state='ACTIVE'",
+            ))
+            .bind::<IdentitySql, _>(stored.session_id)
+            .get_result::<LockedTeam>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::InvalidTransition)?;
+            diesel::sql_query(dialect.query("UPDATE work_session_executions SET state='STARTING' WHERE id=?"))
+                .bind::<IdentitySql, _>(generation)
+                .execute(connection)
+                .await?;
+            events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
+            Ok(WorkSessionLaunchAdmission::Granted)
+        })
+    }
+
+    /// Bind the exact native thread and capture before accepting worker output.
+    pub async fn observe_work_session_start(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        thread: &NativeConversationId,
+        snapshot: &SnapshotId,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        operation!(self, notify_after events, |connection, dialect| {
+            let stored = checked_generation!(self, connection, dialect, route, agent, generation);
+            if stored.thread_id.as_deref() == Some(thread.as_str())
+                && stored.snapshot_id.as_deref() == Some(snapshot.as_str())
+            {
+                return Ok(());
+            }
+            if stored.state != "STARTING" {
+                return Err(StoreError::InvalidTransition);
+            }
+            diesel::sql_query(dialect.query(
+                "UPDATE work_session_executions SET state='RUNNING',thread_id=?,snapshot_id=? WHERE id=?",
+            ))
+            .bind::<Text, _>(thread.as_str())
+            .bind::<Text, _>(snapshot.as_str())
+            .bind::<IdentitySql, _>(generation)
+            .execute(connection)
+            .await?;
+            events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
+            Ok(())
+        })
+    }
+
+    /// Adopt an observed thread on a replacement stream for the same executor.
+    pub async fn rebind_work_session(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        previous_connection: &str,
+        thread: &NativeConversationId,
+        snapshot: &SnapshotId,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        let previous = EntityId::from_dto(EntityKind::Connection, previous_connection)?;
+        let current = EntityId::from_dto(EntityKind::Connection, route.source.connection_id)?;
+        operation!(self, |connection, dialect| {
+            let context = checked_route!(self, connection, dialect, route, agent);
+            let adopted = diesel::sql_query(dialect.query(
+                "UPDATE work_session_executions SET connection_id=?,thread_id=?,snapshot_id=?,
+                   state=CASE WHEN state='STARTING' THEN 'RUNNING' ELSE state END
+                 WHERE id=? AND execution_id=? AND connection_id IN (?,?)
+                   AND ((thread_id=? AND snapshot_id=?) OR (state='STARTING' AND connection_id=?))
+                   AND session_id IN (
+                     SELECT s.id FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                     WHERE a.agent_id=?
+                   )",
+            ))
+            .bind::<IdentitySql, _>(current)
+            .bind::<Text, _>(thread.as_str())
+            .bind::<Text, _>(snapshot.as_str())
+            .bind::<IdentitySql, _>(generation)
+            .bind::<IdentitySql, _>(context._execution_id)
+            .bind::<IdentitySql, _>(previous)
+            .bind::<IdentitySql, _>(current)
+            .bind::<Text, _>(thread.as_str())
+            .bind::<Text, _>(snapshot.as_str())
+            .bind::<IdentitySql, _>(previous)
+            .bind::<IdentitySql, _>(agent)
+            .execute(connection)
+            .await?;
+            if adopted != 1 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(())
+        })
+    }
+
+    /// Settle only the original generation. Unknown completion keeps its slot.
+    pub async fn record_work_session_terminal(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        outcome: WorkSessionTerminal,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        operation!(self, notify_after events, |connection, dialect| {
+            let stored = checked_generation!(self, connection, dialect, route, agent, generation);
+            if stored.state == outcome.stored() {
+                return Ok(());
+            }
+            let valid = match outcome {
+                WorkSessionTerminal::Finished => stored.thread_id.is_some() && matches!(stored.state.as_str(), "RUNNING" | "UNCERTAIN"),
+                WorkSessionTerminal::Failed => matches!(stored.state.as_str(), "STARTING" | "RUNNING" | "UNCERTAIN"),
+                WorkSessionTerminal::Uncertain => matches!(stored.state.as_str(), "STARTING" | "RUNNING"),
+                WorkSessionTerminal::Stopped => stored.stop_requested_at.is_some()
+                    && matches!(stored.state.as_str(), "STARTING" | "RUNNING" | "UNCERTAIN"),
+            };
+            if !valid {
+                return Err(StoreError::InvalidTransition);
+            }
+            diesel::sql_query(dialect.query("UPDATE work_session_executions SET state=? WHERE id=?"))
+                .bind::<Text, _>(outcome.stored())
+                .bind::<IdentitySql, _>(generation)
+                .execute(connection)
+                .await?;
+            events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
+            Ok(())
+        })
+    }
+
+    /// A stop is scoped to the generation the owner observed.
+    pub async fn request_work_session_stop<'a>(
+        &self,
+        actor: impl Into<OwnerAdmission<'a>>,
+        scope: TaskOwnerScope<'_>,
+        session: &str,
+        generation: &str,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, scope.agent_id)?;
+        let task = EntityId::from_dto(EntityKind::AgentTask, scope.task_id)?;
+        let session = EntityId::from_dto(EntityKind::WorkSession, session)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        let authority = AgentTaskAuthority::Owner {
+            actor: actor.into(),
+            now,
+        };
+        operation!(self, notify_after events, |connection, dialect| {
+            admit_agent_task!(self, connection, dialect, authority, agent);
+            let stored = diesel::sql_query(dialect.query(
+                "SELECT e.session_id,e.state,e.lease_until,e.thread_id,e.snapshot_id,e.stop_requested_at
+                 FROM work_session_executions e
+                 JOIN work_sessions s ON s.id=e.session_id
+                 JOIN work_session_assignments a ON a.id=s.assignment_id
+                 WHERE e.id=? AND s.id=? AND a.agent_id=? AND a.task_id=?",
+            ))
+            .bind::<IdentitySql, _>(generation)
+            .bind::<IdentitySql, _>(session)
+            .bind::<IdentitySql, _>(agent)
+            .bind::<IdentitySql, _>(task)
+            .get_result::<GenerationRow>(connection)
+            .await
+            .optional()?
+            .ok_or(StoreError::NotFound)?;
+            if stored.stop_requested_at.is_some() {
+                return Ok(());
+            }
+            if !matches!(stored.state.as_str(), "RESERVED" | "STARTING" | "RUNNING" | "UNCERTAIN") {
+                return Err(StoreError::InvalidTransition);
+            }
+            let accepted_at = crate::directory::database_now!(connection, dialect);
+            diesel::sql_query(dialect.query(
+                "UPDATE work_session_executions
+                 SET stop_requested_at=?,state=CASE WHEN state='RESERVED' THEN 'STOPPED' ELSE state END
+                 WHERE id=?",
+            ))
+            .bind::<BigInt, _>(accepted_at)
+            .bind::<IdentitySql, _>(generation)
+            .execute(connection)
+            .await?;
+            events.push(chapchoo_changes::Change::Agent(scope.agent_id.to_owned()));
+            Ok(())
+        })
+    }
+
+    pub async fn work_session_stop_requested(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        operation!(self, |connection, dialect| {
+            let stored = checked_generation!(self, connection, dialect, route, agent, generation);
+            Ok(stored.stop_requested_at.is_some())
+        })
+    }
+
+    pub async fn work_session_source(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        snapshot: &SnapshotId,
+    ) -> Result<NativeConversationId, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        operation!(self, |connection, dialect| {
+            let stored = checked_generation!(self, connection, dialect, route, agent, generation);
+            if stored.snapshot_id.as_deref() != Some(snapshot.as_str()) {
+                return Err(StoreError::Conflict);
+            }
+            let native = stored.thread_id.ok_or(StoreError::Integrity)?;
+            NativeConversationId::parse(native).map_err(|_| StoreError::Integrity)
+        })
+    }
+
+    /// Store ordered display records and a receipt for every captured event.
+    /// Private tool traffic contributes only its receipt.
+    pub async fn append_work_session_capture(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        native: &NativeConversationId,
+        pair: &CapturedEventPair,
+        display: &[ConversationRecordUpdate],
+    ) -> Result<(), StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        let records = super::super::projection::validate(display)?;
+        let fingerprint = payload_fingerprint("work-session-event-v1", &[&pair.raw]);
+        operation!(self, notify_after events, |connection, dialect| {
+            let stored = checked_generation!(self, connection, dialect, route, agent, generation);
+            if stored.snapshot_id.as_deref() != Some(pair.snapshot.as_str())
+                || stored.thread_id.as_deref() != Some(native.as_str())
+            {
+                return Err(StoreError::Conflict);
+            }
+            let ordinal = pair.position.ordinal();
+            let occurrence = pair.position.occurrence().as_str();
+            let retained = diesel::sql_query(dialect.query(
+                "SELECT occurrence,fingerprint FROM work_session_capture_events
+                 WHERE session_id=? AND snapshot_id=? AND ordinal=?",
+            ))
+            .bind::<IdentitySql, _>(stored.session_id)
+            .bind::<Text, _>(pair.snapshot.as_str())
+            .bind::<BigInt, _>(ordinal)
+            .get_result::<CaptureReceipt>(connection)
+            .await
+            .optional()?;
+            if let Some(retained) = retained {
+                return if retained.occurrence == occurrence && retained.fingerprint == fingerprint {
+                    Ok(())
+                } else {
+                    Err(StoreError::Conflict)
+                };
+            }
+            let previous = diesel::sql_query(dialect.query(
+                "SELECT COALESCE(MAX(ordinal),0) AS total FROM work_session_capture_events
+                 WHERE session_id=? AND snapshot_id=?",
+            ))
+            .bind::<IdentitySql, _>(stored.session_id)
+            .bind::<Text, _>(pair.snapshot.as_str())
+            .get_result::<Count>(connection)
+            .await?;
+            if previous.total.checked_add(1) != Some(ordinal) {
+                return Err(StoreError::InvalidTransition);
+            }
+            diesel::sql_query(dialect.query(
+                "INSERT INTO work_session_capture_events
+                   (session_id,snapshot_id,ordinal,occurrence,fingerprint,display_records) VALUES (?,?,?,?,?,?)",
+            ))
+            .bind::<IdentitySql, _>(stored.session_id)
+            .bind::<Text, _>(pair.snapshot.as_str())
+            .bind::<BigInt, _>(ordinal)
+            .bind::<Text, _>(occurrence)
+            .bind::<Binary, _>(fingerprint.as_slice())
+            .bind::<Binary, _>(&records)
+            .execute(connection)
+            .await?;
+            if !display.is_empty() {
+                events.push(chapchoo_changes::Change::Agent(route.agent_id.to_owned()));
+            }
+            Ok(())
+        })
+    }
+}

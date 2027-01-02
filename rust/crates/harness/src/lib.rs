@@ -41,7 +41,7 @@ pub use runtime::{
     NativePromptAcceptance, NativeReportedOperation, NativeSetupFailure, NativeSetupIntent,
     NativeSetupObservation, NativeSetupOperation, NativeSetupRecovery, NativeSetupRequest,
     NativeShutdown, NativeStopObservation, NativeTaskOperation, NativeTextTarget, NativeWorkTarget,
-    Retirement, ScopeEvidence,
+    NativeWorkerGroup, NativeWorkerPreparation, NativeWorkerSession, Retirement, ScopeEvidence,
 };
 pub use runtime::{JudgeDecision, TaskJudge};
 pub use runtime::{

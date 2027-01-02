@@ -70,8 +70,10 @@ mod steering;
 mod stops;
 mod task_guidance;
 mod task_judge;
+mod work_sessions;
 pub use task_guidance::TaskGuidance;
 pub use task_judge::{JudgeDecision, TaskJudge};
+pub use work_sessions::{NativeWorkerGroup, NativeWorkerPreparation, NativeWorkerSession};
 pub(crate) mod voice;
 use observations::Observations;
 pub use observations::{NativeForeground, NativeNormalEnding, NativeObservation, NativeWorkTarget};
@@ -388,6 +390,10 @@ enum Command {
     TaskJudge(
         NativeAuthenticationBinding,
         oneshot::Sender<Result<TaskJudge, Error>>,
+    ),
+    PrepareWorker(
+        NativeAuthenticationBinding,
+        oneshot::Sender<Result<NativeWorkerPreparation, Error>>,
     ),
     Task(
         NativeTaskOperation,
@@ -756,6 +762,25 @@ impl NativeOwner {
                             .and_then(|live| TaskJudge::for_live(live, state.storage.temporary()));
                         let _ = result.send(prepared);
                     }
+                    Command::PrepareWorker(owner, result) => {
+                        let prepared = state
+                            .live
+                            .as_ref()
+                            .zip(state.scope.as_ref())
+                            .filter(|(live, _)| {
+                                !state.blocked
+                                    && !live.protocol.is_finished()
+                                    && authentication::same_application(
+                                        &live._authentication,
+                                        &owner,
+                                    )
+                            })
+                            .ok_or(Error::NotAdmitted)
+                            .and_then(|(live, scope)| {
+                                NativeWorkerPreparation::for_live(live, &state.storage, scope)
+                            });
+                        let _ = result.send(prepared);
+                    }
                     Command::Task(operation, models, _permit, result) => {
                         let outcome = tokio::select! {
                             _=stopping.cancelled()=>Err(Error::DeliveryUncertain),
@@ -1067,6 +1092,17 @@ impl NativeHandle {
         let (result, rx) = oneshot::channel();
         self.sender
             .try_send(Command::TaskJudge(owner, result))
+            .map_err(|_| Error::NotAdmitted)?;
+        rx.await.map_err(|_| Error::Process)?
+    }
+
+    pub async fn prepare_worker(
+        &self,
+        owner: NativeAuthenticationBinding,
+    ) -> Result<NativeWorkerPreparation, Error> {
+        let (result, rx) = oneshot::channel();
+        self.sender
+            .try_send(Command::PrepareWorker(owner, result))
             .map_err(|_| Error::NotAdmitted)?;
         rx.await.map_err(|_| Error::Process)?
     }

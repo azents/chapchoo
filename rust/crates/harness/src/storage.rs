@@ -201,6 +201,15 @@ impl NativeStorage {
     pub(crate) fn capture_root(&self) -> PathBuf {
         self.root.join(PrivateClass::Capture.name())
     }
+    pub(crate) fn work_session_runtime(&self, authentication_id: &str) -> Result<Self, Error> {
+        use sha2::{Digest, Sha256};
+        let root = saved_directory(&self.root)?;
+        let name = format!("worker-{:x}", Sha256::digest(authentication_id.as_bytes()));
+        let runtime = private_directory(&root, &name)?;
+        runtime.sync_all().map_err(|_| Error::Storage)?;
+        root.sync_all().map_err(|_| Error::Storage)?;
+        Self::open(&self.root.join(name))
+    }
     pub(crate) fn command(&self, executable: &Path) -> Result<tokio::process::Command, Error> {
         self.workspace_handle
             .check_location(&self.workspace())

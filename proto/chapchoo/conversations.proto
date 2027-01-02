@@ -559,6 +559,14 @@ message OptionalStopReceipt { StopReceipt receipt = 1; }
 // Authenticated execution-local captured observations, not native command replay.
 // This service is registered only in the component-facing Control group.
 service ConnectorCapture {
+  rpc ReserveWorkSession(WorkSessionRoute) returns (OptionalWorkSessionStart);
+  rpc BeginWorkSession(WorkSessionGeneration) returns (WorkSessionLaunchAdmission);
+  rpc ObserveWorkSessionStart(WorkSessionStarted) returns (google.protobuf.Empty);
+  rpc RebindWorkSession(WorkSessionRebind) returns (google.protobuf.Empty);
+  rpc AppendWorkSessionCapture(WorkSessionCapturePiece) returns (CapturePieceResult);
+  rpc CheckWorkSessionStop(WorkSessionGeneration) returns (WorkSessionStopStatus);
+  rpc PollWorkSessionRequest(WorkSessionRequest) returns (WorkSessionRequestAnswer);
+  rpc ReportWorkSessionTerminal(WorkSessionEnded) returns (google.protobuf.Empty);
   rpc ReadProjectInstructions(ProjectInstructionsRequest) returns (ProjectInstructionEvidence);
   rpc Current(CurrentCaptureRequest) returns (CurrentCaptureState);
   rpc Inspect(CaptureRequest) returns (CaptureState);
@@ -604,6 +612,66 @@ message CaptureSource {
   string session_id = 1;
   string control_id = 2;
   string connection_id = 3;
+}
+message WorkSessionRoute {
+  CaptureSource source = 1;
+  string agent_id = 2;
+  string main_conversation_id = 3;
+}
+message OptionalWorkSessionStart { WorkSessionStart reservation = 1; }
+message WorkSessionStart {
+  string session_id = 1;
+  string generation_id = 2;
+  string task_id = 3;
+  string title = 4;
+  string goal = 5;
+  optional string handover = 6;
+  optional string requested_directory = 7;
+}
+message WorkSessionGeneration {
+  WorkSessionRoute route = 1;
+  string generation_id = 2;
+}
+message WorkSessionLaunchAdmission { bool launch_granted = 1; }
+message WorkSessionStarted {
+  WorkSessionGeneration generation = 1;
+  NativeTarget target = 2;
+}
+// A surviving worker proves continuity before a replacement stream may handle it.
+message WorkSessionRebind {
+  WorkSessionStarted running = 1;
+  string previous_connection_id = 2;
+}
+message WorkSessionCapturePiece {
+  WorkSessionGeneration generation = 1;
+  string snapshot_id = 2;
+  SourcePosition position = 3;
+  string transfer_id = 4;
+  uint32 total_bytes = 5;
+  uint32 offset = 6;
+  bytes content = 7;
+}
+enum WorkSessionTerminal {
+  WORK_SESSION_TERMINAL_UNSPECIFIED = 0;
+  WORK_SESSION_TERMINAL_FINISHED = 1;
+  WORK_SESSION_TERMINAL_FAILED = 2;
+  WORK_SESSION_TERMINAL_UNCERTAIN = 3;
+  WORK_SESSION_TERMINAL_STOPPED = 4;
+}
+message WorkSessionStopStatus { bool requested = 1; }
+message WorkSessionRequest {
+  WorkSessionGeneration generation = 1;
+  string responder_token = 2;
+  SourcePosition position = 3;
+  RequestKind kind = 4;
+  bytes original_question = 5;
+  optional int64 permission_remaining_ms = 6;
+  bool open = 7;
+}
+message WorkSessionRequestAnswer { optional bytes answer = 1; }
+message WorkSessionEnded {
+  WorkSessionGeneration generation = 1;
+  WorkSessionTerminal outcome = 2;
 }
 // Private client upload only. An upload receipt does not accept Send.
 service ChatAttachmentUpload {

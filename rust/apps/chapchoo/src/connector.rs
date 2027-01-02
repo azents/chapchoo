@@ -318,6 +318,7 @@ async fn run_owned(
         ),
     )
     .await;
+    let workers_cleanup = capture_sync.finish_workers().await;
     let (capture_cleanup, operation_cleanup, staging_cleanup, cleanup) = tokio::join!(
         capture_sync.finish(),
         operations.finish(),
@@ -325,6 +326,7 @@ async fn run_owned(
         finish_native(native, retirement)
     );
     let primary = crate::completion::complete(primary, capture_cleanup);
+    let primary = crate::completion::complete(primary, workers_cleanup);
     let primary = crate::completion::complete(primary, operation_cleanup);
     let primary = crate::completion::complete(primary, staging_cleanup);
     match (primary, cleanup) {
@@ -498,6 +500,7 @@ async fn connected(
                     session_id: session.into(),
                     voice_context_version: 1,
                     independent_input_version: 1,
+                    work_session_version: capture_sync::WORK_SESSION_VERSION,
                 },
             )),
         })

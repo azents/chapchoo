@@ -4,6 +4,7 @@ struct ChatWorkSummary: View {
   let conversation: Chapchoo_Conversations_OwnerConversation?
   let palette: AgentColors
   let maxHeight: CGFloat
+  let resizeCompleted: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var expanded = false
   @State private var listHeight: CGFloat = 0
@@ -37,7 +38,11 @@ struct ChatWorkSummary: View {
               .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
               } action: { height in
-                withAnimation(expanded ? resize : nil) { listHeight = height }
+                withAnimation(expanded ? resize : nil, completionCriteria: .removed) {
+                  listHeight = height
+                } completion: {
+                  if expanded && listHeight == height { resizeCompleted() }
+                }
               }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -78,7 +83,12 @@ struct ChatWorkSummary: View {
     let title = String(localized: "Current work")
     let waiting = work.waitingForInput ? ", " + String(localized: "Waiting for your reply") : ""
     return Button {
-      withAnimation(resize) { expanded.toggle() }
+      let destination = !expanded
+      withAnimation(resize, completionCriteria: .removed) {
+        expanded = destination
+      } completion: {
+        if expanded == destination { resizeCompleted() }
+      }
     } label: {
       HStack(spacing: ChapchooMetrics.smallSpacing) {
         Image(systemName: work.waitingForInput ? "clock" : "circle.inset.filled")

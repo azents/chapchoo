@@ -10,6 +10,7 @@ mod setup;
 mod stops;
 mod task_dispatch;
 mod voice_context;
+mod work_sessions;
 use crate::{
     ConnectorAttachmentServices,
     ingress::{actor, id},
@@ -156,6 +157,21 @@ fn wire_position(value: &SourcePosition) -> wire::SourcePosition {
         occurrence_id: value.occurrence().as_str().into(),
     }
 }
+fn assembly_status(error: assembly::Error) -> Status {
+    match error {
+        assembly::Error::Invalid => Status::invalid_argument("Capture piece is invalid"),
+        assembly::Error::Conflict => {
+            Status::aborted("Capture piece conflicts with its retained transfer")
+        }
+        assembly::Error::Capacity => {
+            Status::resource_exhausted("Capture assembly capacity is exhausted")
+        }
+        assembly::Error::Missing => Status::failed_precondition(
+            "Capture transfer is absent; restart byte transfer from the retained source",
+        ),
+        assembly::Error::Unavailable => Status::unavailable("Capture assembly is unavailable"),
+    }
+}
 fn state(value: ConversationSummary) -> wire::CaptureState {
     wire::CaptureState {
         conversation_id: value.id,
@@ -171,6 +187,58 @@ fn state(value: ConversationSummary) -> wire::CaptureState {
 }
 #[tonic::async_trait]
 impl ConnectorCapture for ConversationCaptureServices {
+    async fn reserve_work_session(
+        &self,
+        request: Request<wire::WorkSessionRoute>,
+    ) -> Result<Response<wire::OptionalWorkSessionStart>, Status> {
+        work_sessions::reserve(self, request).await
+    }
+
+    async fn begin_work_session(
+        &self,
+        request: Request<wire::WorkSessionGeneration>,
+    ) -> Result<Response<wire::WorkSessionLaunchAdmission>, Status> {
+        work_sessions::begin(self, request).await
+    }
+
+    async fn observe_work_session_start(
+        &self,
+        request: Request<wire::WorkSessionStarted>,
+    ) -> Result<Response<()>, Status> {
+        work_sessions::observe_start(self, request).await
+    }
+    async fn rebind_work_session(
+        &self,
+        request: Request<wire::WorkSessionRebind>,
+    ) -> Result<Response<()>, Status> {
+        work_sessions::rebind(self, request).await
+    }
+    async fn append_work_session_capture(
+        &self,
+        request: Request<wire::WorkSessionCapturePiece>,
+    ) -> Result<Response<wire::CapturePieceResult>, Status> {
+        work_sessions::append(self, request).await
+    }
+    async fn check_work_session_stop(
+        &self,
+        request: Request<wire::WorkSessionGeneration>,
+    ) -> Result<Response<wire::WorkSessionStopStatus>, Status> {
+        work_sessions::stop_status(self, request).await
+    }
+
+    async fn poll_work_session_request(
+        &self,
+        request: Request<wire::WorkSessionRequest>,
+    ) -> Result<Response<wire::WorkSessionRequestAnswer>, Status> {
+        work_sessions::poll_request(self, request).await
+    }
+    async fn report_work_session_terminal(
+        &self,
+        request: Request<wire::WorkSessionEnded>,
+    ) -> Result<Response<()>, Status> {
+        work_sessions::end(self, request).await
+    }
+
     async fn begin_task_review(
         &self,
         request: Request<wire::TaskDispatchRequest>,
@@ -566,21 +634,7 @@ impl ConnectorCapture for ConversationCaptureServices {
                 &value.content,
                 Instant::now(),
             )
-            .map_err(|error| match error {
-                assembly::Error::Invalid => Status::invalid_argument("Capture piece is invalid"),
-                assembly::Error::Conflict => {
-                    Status::aborted("Capture piece conflicts with its retained transfer")
-                }
-                assembly::Error::Capacity => {
-                    Status::resource_exhausted("Capture assembly capacity is exhausted")
-                }
-                assembly::Error::Missing => Status::failed_precondition(
-                    "Capture transfer is absent; restart byte transfer from the retained source",
-                ),
-                assembly::Error::Unavailable => {
-                    Status::unavailable("Capture assembly is unavailable")
-                }
-            })?;
+            .map_err(assembly_status)?;
         let outcome = match progress {
             assembly::Progress::Accepted(next_offset) => {
                 wire::capture_piece_result::Outcome::Accepted(wire::PieceAccepted { next_offset })

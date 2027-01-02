@@ -4,6 +4,7 @@ mod input_results;
 mod live;
 mod task_dispatch;
 mod task_review;
+mod work_sessions;
 use super::*;
 use chapchoo_domain::{EventOccurrenceId, SnapshotId, SourcePosition};
 use chapchoo_harness::{CaptureLog, CapturePass, NativeHandle};
@@ -13,6 +14,7 @@ use chapchoo_protocol::conversations::{
 use live::publish_live;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::task::JoinSet;
+pub(super) use work_sessions::PROTOCOL_VERSION as WORK_SESSION_VERSION;
 type PublishedRequests = Arc<tokio::sync::Mutex<BTreeMap<String, captured::LiveRequestReport>>>;
 
 pub(super) struct CaptureSync {
@@ -24,6 +26,7 @@ pub(super) struct CaptureSync {
     review: JoinSet<Result<(), AppError>>,
     input_results: JoinSet<Result<input_results::Cursor, AppError>>,
     input_cursor: input_results::Cursor,
+    work_sessions: work_sessions::WorkSessions,
     sample_sequence: i64,
     pub(super) restart: Option<Arc<std::sync::Mutex<Option<String>>>>,
     stop: CancellationToken,
@@ -61,7 +64,7 @@ impl CaptureSync {
         models: super::models::Reports,
     ) -> Self {
         Self {
-            native,
+            native: native.clone(),
             models: models.clone(),
             published: Arc::default(),
             endings: Arc::new(tokio::sync::Mutex::new(endings::Delivery::new(
@@ -71,6 +74,7 @@ impl CaptureSync {
             review: JoinSet::new(),
             input_results: JoinSet::new(),
             input_cursor: input_results::Cursor::default(),
+            work_sessions: work_sessions::WorkSessions::new(native),
             sample_sequence: 0,
             restart: None,
             stop: CancellationToken::new(),
@@ -83,6 +87,10 @@ impl CaptureSync {
         key: &BearerSecret,
         route: chapchoo_harness::ContinuationRoute,
     ) -> Result<(), AppError> {
+        if WORK_SESSION_VERSION != 0 {
+            self.work_sessions
+                .schedule(channel.clone(), origin.clone(), key, route.clone())?;
+        }
         while let Some(result) = self.tasks.try_join_next() {
             match result? {
                 Ok(()) => {}
@@ -221,6 +229,10 @@ impl CaptureSync {
             }
         }
         result
+    }
+
+    pub(super) async fn finish_workers(&mut self) -> Result<(), AppError> {
+        self.work_sessions.finish().await
     }
 }
 fn position(value: &SourcePosition) -> captured::SourcePosition {

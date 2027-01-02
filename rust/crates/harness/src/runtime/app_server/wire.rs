@@ -109,6 +109,28 @@ pub(super) enum ServerReply {
     #[cfg(test)]
     Immediate(Value),
     Deferred(oneshot::Receiver<Result<Value, i32>>),
+    Expiring {
+        reply: oneshot::Receiver<Result<Value, i32>>,
+        deadline: tokio::time::Instant,
+        on_expiry: Result<Value, i32>,
+    },
+}
+
+impl ServerReply {
+    pub(super) async fn receive(self) -> Result<Result<Value, i32>, oneshot::error::RecvError> {
+        match self {
+            Self::Deferred(reply) => reply.await,
+            Self::Expiring {
+                reply,
+                deadline,
+                on_expiry,
+            } => tokio::time::timeout_at(deadline, reply)
+                .await
+                .unwrap_or(Ok(on_expiry)),
+            #[cfg(test)]
+            Self::Immediate(value) => Ok(Ok(value)),
+        }
+    }
 }
 
 struct PendingServerRequest {
@@ -324,7 +346,7 @@ async fn drive(
                         (Some(_), Some(ServerReply::Immediate(response))) => {
                             send_response(&mut output, &done, &drain.requested, &response).await?;
                         }
-                        (Some(id), Some(ServerReply::Deferred(answer))) => {
+                        (Some(id), Some(answer)) => {
                             let thread = thread.ok_or(Error::Protocol)?;
                             generation = generation.checked_add(1).ok_or(Error::Protocol)?;
                             let epoch = generation;
@@ -333,7 +355,7 @@ async fn drive(
                                 generation: epoch, thread, abort,
                             });
                             answers.push(async move {
-                                (id, epoch, Abortable::new(answer, registration).await)
+                                (id, epoch, Abortable::new(answer.receive(), registration).await)
                             });
                         }
                         (Some(id), None) => {

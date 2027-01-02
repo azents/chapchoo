@@ -36,6 +36,56 @@ fn setup() -> Result<(tempfile::TempDir, NativeStorage, CaptureLog), TestError> 
     log.bind_native(&NativeConversationId::parse("native".into())?)?;
     Ok((dir, storage, log))
 }
+
+#[test]
+fn work_sessions_retain_independent_captures_and_leave_main_available() -> Result<(), TestError> {
+    let (_dir, storage, main) = setup()?;
+    let suffix = "A".repeat(21);
+    let first_id = format!("WSA{suffix}");
+    let second_id = format!("WSa{suffix}");
+    let first = CaptureLog::create_work_session(&storage, &first_id)?;
+    let second = CaptureLog::create_work_session(&storage, &second_id)?;
+    assert!(CaptureLog::create_work_session(&storage, &first_id).is_err());
+    assert!(CaptureLog::create_work_session(&storage, "../current").is_err());
+    assert!(CaptureLog::open_work_session(&storage, &first_id).is_err());
+
+    for (log, thread, value) in [
+        (&first, "investigation", "first"),
+        (&second, "review", "second"),
+    ] {
+        log.bind_native(&NativeConversationId::parse(thread.into())?)?;
+        let frame = serde_json::json!({
+            "method": "item/agentMessage/delta",
+            "params": {"threadId": thread, "turnId": "turn", "itemId": "item", "delta": value},
+        });
+        assert_eq!(log.append(&frame.to_string(), None)?.ordinal(), 1);
+    }
+    assert_eq!(main.append(&event("main"), None)?.ordinal(), 1);
+    let first_snapshot = first.snapshot()?;
+    let second_snapshot = second.snapshot()?;
+    assert_ne!(first_snapshot, second_snapshot);
+    drop((first, second));
+
+    for (id, snapshot, thread) in [
+        (&second_id, second_snapshot, "review"),
+        (&first_id, first_snapshot, "investigation"),
+    ] {
+        let restored = CaptureLog::open_work_session(&storage, id)?;
+        let mut pass = restored.begin(&snapshot, None)?;
+        assert_eq!(pass.boundary.native_session.as_str(), thread);
+        assert_eq!(
+            pass.next_event()?
+                .ok_or("Session event")?
+                .position
+                .ordinal(),
+            1
+        );
+        assert!(pass.next_event()?.is_none());
+    }
+    assert_eq!(main.append(&event("main again"), None)?.ordinal(), 2);
+    Ok(())
+}
+
 #[test]
 fn exact_native_thread_can_append_without_replacing_legacy_capture() -> Result<(), TestError> {
     let (_dir, storage, log) = setup()?;

@@ -46,6 +46,22 @@ impl Authentication {
         )
         .await
     }
+
+    pub(super) async fn worker_credentials(
+        &self,
+        binding: &NativeAuthenticationBinding,
+    ) -> Result<NativeAuthentication, Error> {
+        self.retrieve(
+            c::AppliedAuthentication {
+                operation_id: binding.operation_id.clone(),
+                execution_id: binding.execution_id.clone(),
+                authentication_id: binding.authentication_id.clone(),
+            },
+            None,
+        )
+        .await?
+        .ok_or(Error::Authentication)
+    }
     pub(super) fn new(
         channel: Channel,
         origin: c::CaptureSource,

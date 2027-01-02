@@ -99,7 +99,7 @@ struct Pending {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::runtime) struct Inserted {
-    pub(super) turn: String,
+    pub(in crate::runtime) turn: String,
     pub(in crate::runtime) item: String,
 }
 
