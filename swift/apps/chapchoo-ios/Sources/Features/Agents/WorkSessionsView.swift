@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftUI
 
 private typealias Session = Chapchoo_Computers_WorkSessionRow
@@ -7,14 +8,13 @@ private typealias TimelineItem = Chapchoo_Computers_WorkSessionTimelineItem
 struct WorkSessionLinks: View {
   let active: ActiveClient
   let task: Chapchoo_Computers_AgentTaskRequest
-  @State private var sessions: [Session] = []
-  @State private var coordination: [Chapchoo_Computers_WorkSessionCoordinationEvent] = []
+  @State private var state = WorkSessionListState()
 
   var body: some View {
     Group {
-      if !sessions.isEmpty {
+      if !state.sessions.isEmpty {
         Text("Work Sessions").font(.headline)
-        ForEach(sessions, id: \.sessionID) { session in
+        ForEach(state.sessions, id: \.sessionID) { session in
           NavigationLink {
             WorkSessionView(active: active, task: task, session: session)
           } label: {
@@ -39,10 +39,10 @@ struct WorkSessionLinks: View {
           }
         }
       }
-      if !coordination.isEmpty {
+      if !state.coordination.isEmpty {
         DisclosureGroup("Recent Coordination") {
           VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
-            ForEach(coordination, id: \.eventID) { event in
+            ForEach(state.coordination, id: \.eventID) { event in
               VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
                 Text(workCoordinationLabel(event.kind)).font(.subheadline.weight(.semibold))
                 Text(event.sessionTitle).font(.footnote).foregroundStyle(.secondary)
@@ -58,12 +58,22 @@ struct WorkSessionLinks: View {
       }
     }
     .task(id: task.taskID) {
-      await refresh()
-      for await _ in active.changes.updates(.agent(task.agentID)) { await refresh() }
+      await state.refresh(active: active, task: task)
+      for await _ in active.changes.updates(.agent(task.agentID)) {
+        await state.refresh(active: active, task: task)
+      }
     }
   }
 
-  private func refresh() async {
+}
+
+@MainActor
+@Observable
+private final class WorkSessionListState {
+  private(set) var sessions: [Session] = []
+  private(set) var coordination: [Chapchoo_Computers_WorkSessionCoordinationEvent] = []
+
+  func refresh(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest) async {
     if let result = try? await active.listWorkSessions(task), !Task.isCancelled {
       sessions = result.sessions
       coordination = result.coordination
@@ -86,27 +96,16 @@ private struct WorkSessionView: View {
   let active: ActiveClient
   let task: Chapchoo_Computers_AgentTaskRequest
   let session: Session
-  @State private var current: Session?
-  @State private var items: [TimelineItem] = []
-  @State private var nextBefore: Int64?
-  @State private var loaded = false
-  @State private var reading = false
-  @State private var refreshNeeded = false
-  @State private var error: String?
-  @State private var draft = ""
-  @State private var request: (id: String, text: String)?
-  @State private var performing = false
+  @State private var state: WorkSessionState
   @State private var confirmStop = false
   @State private var confirmAll = false
-  @State private var allStopRequest: String?
   @State private var resendConfirmation: TimelineItem?
-  @State private var resendRequests: [String: String] = [:]
 
-  private var scope: Chapchoo_Computers_WorkSessionOwnerScope {
-    var scope = Chapchoo_Computers_WorkSessionOwnerScope()
-    scope.task = task
-    scope.sessionID = session.sessionID
-    return scope
+  init(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, session: Session) {
+    self.active = active
+    self.task = task
+    self.session = session
+    _state = State(initialValue: WorkSessionState(active: active, task: task, session: session))
   }
 
   var body: some View {
@@ -119,26 +118,33 @@ private struct WorkSessionView: View {
   private func sessionContent(
     approvals: [WorkSessionApproval], select: @escaping (WorkSessionApproval) -> Void
   ) -> some View {
-    ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
+    @Bindable var state = state
+    return ChapchooSheetBody(maxWidth: ChapchooMetrics.readingMeasure) {
       ChapchooStack(gap: .group) {
-        Text(workSessionStatus(current ?? session)).font(.footnote).foregroundStyle(
+        Text(workSessionStatus(state.current ?? session)).font(.footnote).foregroundStyle(
           .secondary)
-        if !loaded && error == nil {
+        if !state.loaded && state.error == nil {
           ProgressView().frame(maxWidth: .infinity)
         }
-        if let error {
-          ChapchooRetryNotice(message: error) { Task { await read() } }
+        if let error = state.error {
+          ChapchooRetryNotice(message: error) { Task { await state.read() } }
         }
-        if let nextBefore {
-          Button("Earlier Work Session Events") { Task { await read(before: nextBefore) } }
-            .disabled(reading)
+        if let nextBefore = state.nextBefore {
+          Button("Earlier Work Session Events") { Task { await state.read(before: nextBefore) } }
+            .disabled(state.reading)
         }
-        ForEach(items, id: \.ordinal) { item in
-          WorkSessionEvent(active: active, scope: scope, item: item)
+        ForEach(state.items, id: \.ordinal) { item in
+          let expansion = state.expansion(for: item)
+          WorkSessionEvent(
+            item: item, expandedFields: expansion?.fields ?? [:],
+            loading: expansion?.loading == true, failed: expansion?.failed == true
+          ) {
+            Task { await state.expand(item) }
+          }
           if item.hasResendInstructionID {
             Button("Resend Instruction") { resendConfirmation = item }
               .buttonStyle(.bordered)
-              .disabled(performing)
+              .disabled(state.performing)
           }
         }
         ForEach(approvals) { request in
@@ -147,19 +153,20 @@ private struct WorkSessionView: View {
       }
     }
     .safeAreaInset(edge: .bottom) {
-      if (current ?? session).canInstruct {
+      if (state.current ?? session).canInstruct {
         HStack(alignment: .bottom, spacing: ChapchooMetrics.mediumSpacing) {
-          TextField("Message Codex", text: $draft, axis: .vertical)
+          TextField("Message Codex", text: $state.draft, axis: .vertical)
             .textFieldStyle(.roundedBorder).lineLimit(1...4)
           Button {
-            Task { await send() }
+            Task { await state.send() }
           } label: {
             Image(systemName: "arrow.up")
               .frame(minWidth: ChapchooMetrics.touchTarget, minHeight: ChapchooMetrics.touchTarget)
           }
           .accessibilityLabel("Send")
           .buttonStyle(.borderedProminent)
-          .disabled(performing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(
+            state.performing || state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(ChapchooTheme.contentPadding)
         .background(.bar)
@@ -170,7 +177,7 @@ private struct WorkSessionView: View {
     .toolbar {
       ToolbarItem(placement: .primaryAction) {
         Menu {
-          if (current ?? session).canStop {
+          if (state.current ?? session).canStop {
             Button("Stop Work Session", systemImage: "stop", role: .destructive) {
               confirmStop = true
             }
@@ -181,23 +188,23 @@ private struct WorkSessionView: View {
         } label: {
           Image(systemName: "ellipsis.circle").accessibilityLabel("Work Session Actions")
         }
-        .disabled(performing)
+        .disabled(state.performing)
       }
     }
     .confirmationDialog(
       "Stop this work session?", isPresented: $confirmStop, titleVisibility: .visible
     ) {
-      Button("Stop Work Session", role: .destructive) { Task { await stop() } }
+      Button("Stop Work Session", role: .destructive) { Task { await state.stop() } }
     }
     .confirmationDialog(
       "Stop the main conversation and active work sessions?", isPresented: $confirmAll,
       titleVisibility: .visible
     ) {
-      Button("Stop All Work", role: .destructive) { Task { await stop(all: true) } }
+      Button("Stop All Work", role: .destructive) { Task { await state.stop(all: true) } }
     }
     .task(id: session.sessionID) {
-      await read()
-      for await _ in active.changes.updates(.agent(task.agentID)) { await read() }
+      await state.read()
+      for await _ in active.changes.updates(.agent(task.agentID)) { await state.read() }
     }
     .alert(
       "Resend Instruction",
@@ -207,14 +214,56 @@ private struct WorkSessionView: View {
       ),
       presenting: resendConfirmation
     ) { item in
-      Button("Resend Instruction") { Task { await resend(item) } }
+      Button("Resend Instruction") { Task { await state.resend(item) } }
       Button("Cancel", role: .cancel) {}
     } message: { _ in
       Text("Codex may already have received this instruction. Resending can repeat its effects.")
     }
   }
+}
 
-  private func read(before: Int64? = nil) async {
+private struct WorkSessionExpansion {
+  let id: UUID
+  let source: [Chapchoo_Computers_WorkSessionTimelineField]
+  var fields: [String: Data] = [:]
+  var loading = true
+  var failed = false
+}
+
+@MainActor
+@Observable
+private final class WorkSessionState {
+  private let active: ActiveClient
+  private let task: Chapchoo_Computers_AgentTaskRequest
+  private let session: Session
+  private(set) var current: Session?
+  private(set) var items: [TimelineItem] = []
+  private(set) var nextBefore: Int64?
+  private(set) var loaded = false
+  private(set) var reading = false
+  private var refreshNeeded = false
+  private(set) var error: String?
+  var draft = ""
+  private var request: (id: String, text: String)?
+  private(set) var performing = false
+  private var allStopRequest: String?
+  private var resendRequests: [String: String] = [:]
+  private var expansions: [Int64: WorkSessionExpansion] = [:]
+
+  init(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, session: Session) {
+    self.active = active
+    self.task = task
+    self.session = session
+  }
+
+  private var scope: Chapchoo_Computers_WorkSessionOwnerScope {
+    var scope = Chapchoo_Computers_WorkSessionOwnerScope()
+    scope.task = task
+    scope.sessionID = session.sessionID
+    return scope
+  }
+
+  func read(before: Int64? = nil) async {
     guard !reading else {
       if before == nil { refreshNeeded = true }
       return
@@ -235,14 +284,20 @@ private struct WorkSessionView: View {
       let page = try await active.workSessionHistory(query)
       try Task.checkCancellation()
       var merged = Dictionary(uniqueKeysWithValues: items.map { ($0.ordinal, $0) })
-      for item in page.items { merged[item.ordinal] = item }
+      for item in page.items {
+        expansions.removeValue(forKey: item.ordinal)
+        merged[item.ordinal] = item
+      }
       if before == nil, let latest = items.last?.ordinal {
         var gap = page.hasNextBefore ? page.nextBefore : nil
         while let cursor = gap, cursor - 1 > latest {
           query.before = cursor
           let earlier = try await active.workSessionHistory(query)
           try Task.checkCancellation()
-          for item in earlier.items { merged[item.ordinal] = item }
+          for item in earlier.items {
+            expansions.removeValue(forKey: item.ordinal)
+            merged[item.ordinal] = item
+          }
           gap = earlier.hasNextBefore && earlier.nextBefore < cursor ? earlier.nextBefore : nil
         }
       }
@@ -258,7 +313,7 @@ private struct WorkSessionView: View {
     }
   }
 
-  private func resend(_ item: TimelineItem) async {
+  func resend(_ item: TimelineItem) async {
     guard item.hasResendInstructionID, item.hasInstructionText, !performing else { return }
     let original = item.resendInstructionID
     let requestID = resendRequests[original] ?? UUID().uuidString
@@ -282,7 +337,7 @@ private struct WorkSessionView: View {
     }
   }
 
-  private func send() async {
+  func send() async {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, !performing else { return }
     performing = true
@@ -303,7 +358,7 @@ private struct WorkSessionView: View {
     }
   }
 
-  private func stop(all: Bool = false) async {
+  func stop(all: Bool = false) async {
     guard !performing else { return }
     performing = true
     defer { performing = false }
@@ -328,15 +383,66 @@ private struct WorkSessionView: View {
       self.error = ClientModel.message(error)
     }
   }
+  func expansion(for item: TimelineItem) -> WorkSessionExpansion? {
+    guard let entry = expansions[item.ordinal], entry.source == item.fields else { return nil }
+    return entry
+  }
+
+  func expand(_ item: TimelineItem) async {
+    let previous = expansion(for: item)
+    guard previous?.loading != true else { return }
+    let fields = item.fields.filter {
+      $0.totalBytes > Int64($0.body.count) && previous?.fields[$0.name] == nil
+    }
+    guard !fields.isEmpty else { return }
+    var expanded = WorkSessionExpansion(
+      id: UUID(), source: item.fields, fields: previous?.fields ?? [:])
+    expansions[item.ordinal] = expanded
+    defer {
+      if expansions[item.ordinal]?.id == expanded.id {
+        expanded.loading = false
+        expansions[item.ordinal] = expanded
+      }
+    }
+    do {
+      for field in fields {
+        var body = field.body
+        while Int64(body.count) < field.totalBytes {
+          try Task.checkCancellation()
+          guard
+            expansions[item.ordinal]?.id == expanded.id,
+            let offset = UInt32(exactly: body.count)
+          else { throw ClientFailure.invalidResponse }
+          var query = Chapchoo_Computers_WorkSessionTimelineMore()
+          query.scope = scope
+          query.ordinal = item.ordinal
+          query.field = field.name
+          query.offset = offset
+          let result = try await active.readWorkSessionField(query)
+          guard
+            result.totalBytes == field.totalBytes, !result.body.isEmpty,
+            Int64(result.body.count) <= field.totalBytes - Int64(body.count)
+          else {
+            throw ClientFailure.invalidResponse
+          }
+          body.append(result.body)
+        }
+        expanded.fields[field.name] = body
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      expanded.failed = true
+    }
+  }
 }
 
 private struct WorkSessionEvent: View {
-  let active: ActiveClient
-  let scope: Chapchoo_Computers_WorkSessionOwnerScope
   let item: TimelineItem
-  @State private var expandedFields: [String: Data] = [:]
-  @State private var loading = false
-  @State private var failed = false
+  let expandedFields: [String: Data]
+  let loading: Bool
+  let failed: Bool
+  let onExpand: () -> Void
 
   private struct TextPart: Decodable { let text: String }
 
@@ -377,7 +483,7 @@ private struct WorkSessionEvent: View {
           MarkdownContent(source: message).frame(maxWidth: .infinity, alignment: .leading)
         }
         if !truncated.isEmpty {
-          Button(failed ? "Try Again" : "Show Full Item") { Task { await expand(truncated) } }
+          Button(failed ? "Try Again" : "Show Full Item", action: onExpand)
             .disabled(loading)
         }
       }
@@ -398,36 +504,6 @@ private struct WorkSessionEvent: View {
   private func field(_ name: String) -> String {
     let data = expandedFields[name] ?? item.fields.first { $0.name == name }?.body ?? Data()
     return String(decoding: data, as: UTF8.self)
-  }
-
-  private func expand(_ fields: [Chapchoo_Computers_WorkSessionTimelineField]) async {
-    guard !loading else { return }
-    loading = true
-    failed = false
-    defer { loading = false }
-    do {
-      for field in fields {
-        var body = field.body
-        while Int64(body.count) < field.totalBytes {
-          guard let offset = UInt32(exactly: body.count) else {
-            throw ClientFailure.invalidResponse
-          }
-          var query = Chapchoo_Computers_WorkSessionTimelineMore()
-          query.scope = scope
-          query.ordinal = item.ordinal
-          query.field = field.name
-          query.offset = offset
-          let result = try await active.readWorkSessionField(query)
-          guard !result.body.isEmpty else { throw ClientFailure.invalidResponse }
-          body.append(result.body)
-        }
-        expandedFields[field.name] = body
-      }
-    } catch is CancellationError {
-      return
-    } catch {
-      failed = true
-    }
   }
 }
 
@@ -489,45 +565,51 @@ struct WorkSessionApprovals<Content: View>: View {
   var notificationResolved: ((Bool) -> Void)?
   @ViewBuilder var content:
     ([WorkSessionApproval], @escaping (WorkSessionApproval) -> Void) -> Content
-  @State private var openedNotification: String?
-  @State private var requests: [WorkSessionApproval] = []
-  @State private var selected: WorkSessionApproval?
-  @State private var busy = false
-  @State private var failure: String?
+  @State private var state = WorkSessionApprovalState()
 
   var body: some View {
-    content(requests) { request in
-      failure = nil
-      selected = request
-    }
-    .sheet(item: $selected) { request in
-      ChatQuestionView(
-        question: request.question, busy: busy, failure: failure,
-        canRespond: requests.contains { $0.id == request.id },
-        assignment: request.wire.title
-      ) { answer in
-        Task { await submit(answer, to: request) }
+    @Bindable var state = state
+    return content(state.requests, state.select)
+      .sheet(item: $state.selected) { request in
+        ChatQuestionView(
+          question: request.question, busy: state.busy, failure: state.failure,
+          canRespond: state.requests.contains { $0.id == request.id },
+          assignment: request.wire.title
+        ) { answer in
+          Task {
+            await state.submit(
+              answer, to: request, active: active, agentID: agentID, sessionID: sessionID)
+          }
+        }
       }
-    }
-    .task(id: notificationID) {
-      guard let notificationID, openedNotification != notificationID else { return }
-      await refresh()
-      guard !Task.isCancelled else { return }
-      openNotification()
-      if openedNotification != notificationID {
-        openedNotification = notificationID
-        notificationResolved?(false)
+      .task(id: notificationID) {
+        guard let notificationID, state.openedNotification != notificationID else { return }
+        await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+        guard !Task.isCancelled else { return }
+        if let resolved = state.openNotification(notificationID) {
+          notificationResolved?(resolved)
+        }
       }
-    }
-    .task(id: agentID) {
-      await refresh()
-      for await _ in active.changes.updates(.agent(agentID)) {
-        await refresh()
+      .task(id: agentID) {
+        await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+        for await _ in active.changes.updates(.agent(agentID)) {
+          await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+        }
       }
-    }
   }
 
-  private func refresh() async {
+}
+
+@MainActor
+@Observable
+private final class WorkSessionApprovalState {
+  private(set) var openedNotification: String?
+  private(set) var requests: [WorkSessionApproval] = []
+  var selected: WorkSessionApproval?
+  private(set) var busy = false
+  private(set) var failure: String?
+
+  func refresh(active: ActiveClient, agentID: String, sessionID: String?) async {
     var input = Chapchoo_Computers_AgentRequest()
     input.agentID = agentID
     guard let result = try? await active.workSessionApprovals(input), !Task.isCancelled else {
@@ -544,19 +626,25 @@ struct WorkSessionApprovals<Content: View>: View {
     }
   }
 
-  private func openNotification() {
-    guard let notificationID, openedNotification != notificationID,
-      let request = requests.first(where: { $0.wire.notificationID == notificationID })
-    else { return }
-    openedNotification = notificationID
+  func select(_ request: WorkSessionApproval) {
     failure = nil
     selected = request
-    notificationResolved?(true)
   }
 
-  private func submit(_ answer: Chapchoo_Conversations_TypedAnswer, to request: WorkSessionApproval)
-    async
-  {
+  func openNotification(_ notificationID: String) -> Bool? {
+    guard openedNotification != notificationID else { return nil }
+    openedNotification = notificationID
+    guard let request = requests.first(where: { $0.wire.notificationID == notificationID }) else {
+      return false
+    }
+    select(request)
+    return true
+  }
+
+  func submit(
+    _ answer: Chapchoo_Conversations_TypedAnswer, to request: WorkSessionApproval,
+    active: ActiveClient, agentID: String, sessionID: String?
+  ) async {
     guard !busy else { return }
     var input = Chapchoo_Computers_WorkSessionOwnerAnswer()
     input.scope = request.wire.scope
@@ -571,7 +659,7 @@ struct WorkSessionApprovals<Content: View>: View {
       selected = nil
     } catch {
       failure = ClientModel.message(error)
-      await refresh()
+      await refresh(active: active, agentID: agentID, sessionID: sessionID)
     }
   }
 }
@@ -579,46 +667,64 @@ struct WorkSessionApprovals<Content: View>: View {
 struct WorkSessionLimitForm: View {
   let active: ActiveClient
   let agentID: String
-  @State private var setting: Chapchoo_Computers_WorkSessionLimitStatus?
-  @State private var value = ""
-  @State private var saving = false
-  @State private var error: String?
+  @State private var state = WorkSessionLimitState()
 
   var body: some View {
-    Group {
-      if let setting {
+    @Bindable var state = state
+    return Group {
+      if let setting = state.setting {
         DisclosureGroup("Maximum Active Work Sessions") {
           VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
-            TextField("Maximum Active Work Sessions", text: $value).keyboardType(.numberPad)
+            TextField("Maximum Active Work Sessions", text: $state.value).keyboardType(.numberPad)
               .textFieldStyle(.roundedBorder)
             HStack {
               Button("Save") {
-                if let limit = UInt32(value), limit > 0 { Task { await save(limit) } }
+                if let limit = UInt32(state.value), limit > 0 {
+                  Task { await state.save(limit, active: active, agentID: agentID) }
+                }
               }
               .buttonStyle(.borderedProminent)
-              .disabled(saving || (UInt32(value) ?? 0) == 0 || UInt32(value) == setting.limit)
+              .disabled(
+                state.saving || (UInt32(state.value) ?? 0) == 0
+                  || UInt32(state.value) == setting.limit)
               if !setting.isDefaultLimit {
-                Button("Use Default") { Task { await save(nil) } }
-                  .buttonStyle(.bordered)
-                  .disabled(saving)
+                Button("Use Default") {
+                  Task { await state.save(nil, active: active, agentID: agentID) }
+                }
+                .buttonStyle(.bordered)
+                .disabled(state.saving)
               }
             }
-            if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
+            if let error = state.error { Text(error).font(.footnote).foregroundStyle(.secondary) }
           }
         }.padding(.vertical, ChapchooMetrics.mediumSpacing)
       }
     }
     .task(id: agentID) {
-      var request = Chapchoo_Computers_AgentRequest()
-      request.agentID = agentID
-      if let current = try? await active.getWorkSessionLimit(request), !Task.isCancelled {
-        setting = current
-        value = String(current.limit)
-      }
+      await state.load(active: active, agentID: agentID)
     }
   }
 
-  private func save(_ limit: UInt32?) async {
+}
+
+@MainActor
+@Observable
+private final class WorkSessionLimitState {
+  private(set) var setting: Chapchoo_Computers_WorkSessionLimitStatus?
+  var value = ""
+  private(set) var saving = false
+  private(set) var error: String?
+
+  func load(active: ActiveClient, agentID: String) async {
+    var request = Chapchoo_Computers_AgentRequest()
+    request.agentID = agentID
+    if let current = try? await active.getWorkSessionLimit(request), !Task.isCancelled {
+      setting = current
+      value = String(current.limit)
+    }
+  }
+
+  func save(_ limit: UInt32?, active: ActiveClient, agentID: String) async {
     guard !saving else { return }
     saving = true
     error = nil

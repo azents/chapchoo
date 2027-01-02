@@ -1,61 +1,21 @@
 "use client";
 
 import { Alert, Button, Group, NumberInput, Stack } from "@mantine/core";
-import { useEffect, useState } from "react";
-import type { WorkSessionLimitStatus } from "@chapchoo/rpc-client/wire/computers";
-import type { WorkSessionClient } from "./agentTaskClient";
+import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import { useWorkSessionLimit } from "./containers/useWorkSessionLimit";
 import classes from "./WorkSessionView.module.css";
-import { workSessionCopy } from "./workSessionCopy";
 
-export function WorkSessionLimit({
-  agentId,
-  client,
-  locale,
-}: {
-  agentId: string;
-  client: WorkSessionClient;
-  locale: string;
-}) {
-  const [setting, setSetting] = useState<WorkSessionLimitStatus>();
-  const [value, setValue] = useState<number | string>("");
-  const [saving, setSaving] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const copy = workSessionCopy(locale);
-
-  useEffect(() => {
-    let active = true;
-    void client
-      .getLimit({ agentId })
-      .then((current) => {
-        if (!active) return;
-        setSetting(current);
-        setValue(current.limit);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [agentId, client]);
-
-  async function save(limit?: number) {
-    setFailed(false);
-    setSaving(true);
-    try {
-      const current = await client.setLimit({ agentId, limit });
-      setSetting(current);
-      setValue(current.limit);
-    } catch {
-      setFailed(true);
-    } finally {
-      setSaving(false);
-    }
-  }
+export function WorkSessionLimitView({
+  setting,
+  value,
+  setValue,
+  saving,
+  failed,
+  valid,
+  copy,
+  save,
+}: ReturnType<typeof useWorkSessionLimit>) {
   if (!setting) return null;
-  const valid =
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    value > 0 &&
-    value <= 0xffffffff;
   return (
     <details className={classes.tool}>
       <summary>{copy.limit}</summary>
@@ -94,3 +54,9 @@ export function WorkSessionLimit({
     </details>
   );
 }
+
+export const WorkSessionLimit = createReactContainer(
+  "WorkSessionLimit",
+  useWorkSessionLimit,
+  WorkSessionLimitView,
+);

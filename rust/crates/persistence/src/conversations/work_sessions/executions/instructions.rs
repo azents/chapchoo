@@ -300,9 +300,10 @@ impl Store {
                 WorkInboxOutcome::Uncertain => "UNCERTAIN",
             };
             let settled = diesel::sql_query(dialect.query(
-                "UPDATE work_session_instructions SET state=?
+                "UPDATE work_session_instructions
+                 SET state=CASE WHEN state='DELIVERED' THEN state ELSE ? END
                  WHERE id=? AND generation_id=? AND session_id=?
-                 AND (state=? OR state='POSSIBLE' OR (state='UNCERTAIN' AND ?='DELIVERED'))",
+                 AND (state=? OR state IN ('POSSIBLE','DELIVERED') OR (state='UNCERTAIN' AND ?='DELIVERED'))",
             ))
             .bind::<Text, _>(state)
             .bind::<IdentitySql, _>(instruction)

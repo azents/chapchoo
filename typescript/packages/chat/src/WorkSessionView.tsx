@@ -10,53 +10,18 @@ import {
   Text,
   Textarea,
 } from "@mantine/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { ReactNode } from "react";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import { LoadingFeedback, RetryNotice } from "@chapchoo/ui/Feedback";
 import { ConversationMarkdown } from "./components/ConversationMarkdown";
-import type { WorkSessionClient } from "./agentTaskClient";
+import type { WorkSessionTimelineItem } from "@chapchoo/rpc-client/wire/computers";
+import { useWorkSessionView } from "./containers/useWorkSessionView";
 import type {
-  WorkSessionOwnerScope,
-  WorkSessionRow,
-  WorkSessionTimelineItem,
-} from "@chapchoo/rpc-client/wire/computers";
+  WorkSessionViewCopy as Copy,
+  WorkSessionViewProps,
+} from "./containers/useWorkSessionView";
 import { WorkSessionApprovals } from "./WorkSessionApprovals";
 import classes from "./WorkSessionView.module.css";
-
-type Copy = {
-  session: string;
-  agent: string;
-  owner: string;
-  tool: string;
-  more: string;
-  loading: string;
-  reload: string;
-  loadError: string;
-  sendError: string;
-  input: string;
-  send: string;
-  resend: string;
-  resendWarning: string;
-  stop: string;
-  stopAll: string;
-  actions: string;
-  stopError: string;
-  confirmStopAll: string;
-  approval: string;
-  fullItem: string;
-  state: Readonly<Record<string, string>>;
-};
-
-type Props = {
-  scope: WorkSessionOwnerScope;
-  session: WorkSessionRow;
-  client: WorkSessionClient;
-  copy: Copy;
-  locale: string;
-  onBack: () => void;
-  change: unknown;
-};
 
 function decode(body: Uint8Array): string {
   return new TextDecoder().decode(body);
@@ -155,68 +120,32 @@ function ItemBody({
 function SessionItem({
   item,
   copy,
-  scope,
-  client,
+  expanded,
+  canExpand,
+  reading,
+  failed,
+  onExpand,
 }: {
   item: WorkSessionTimelineItem;
   copy: Copy;
-  scope: WorkSessionOwnerScope;
-  client: WorkSessionClient;
+  expanded?: WorkSessionTimelineItem["fields"];
+  canExpand: boolean;
+  reading: boolean;
+  failed: boolean;
+  onExpand: () => void;
 }) {
-  const [complete, setComplete] = useState<WorkSessionTimelineItem["fields"]>();
-  const [reading, setReading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const shortened = item.fields.some(
-    (field) => BigInt(field.body.length) < field.totalBytes,
-  );
-  async function readFull() {
-    setReading(true);
-    setFailed(false);
-    try {
-      const fields = await Promise.all(
-        item.fields.map(async (field) => {
-          if (BigInt(field.body.length) >= field.totalBytes) return field;
-          const parts = [field.body];
-          let offset = field.body.length;
-          while (BigInt(offset) < field.totalBytes) {
-            const result = await client.field({
-              scope,
-              ordinal: item.ordinal,
-              field: field.name,
-              offset,
-            });
-            if (!result.body.length) throw new Error("Incomplete item field");
-            parts.push(result.body);
-            offset += result.body.length;
-          }
-          const body = new Uint8Array(offset);
-          let filled = 0;
-          for (const part of parts) {
-            body.set(part, filled);
-            filled += part.length;
-          }
-          return { ...field, body };
-        }),
-      );
-      setComplete(fields);
-    } catch {
-      setFailed(true);
-    } finally {
-      setReading(false);
-    }
-  }
   return (
     <>
       <ItemBody
-        item={complete ? { ...item, fields: complete } : item}
+        item={expanded ? { ...item, fields: expanded } : item}
         copy={copy}
       />
-      {shortened && !complete && (
+      {canExpand && (
         <Button
           variant="default"
           size="compact-sm"
           loading={reading}
-          onClick={() => void readFull()}
+          onClick={onExpand}
         >
           {failed ? copy.reload : copy.fullItem}
         </Button>
@@ -225,167 +154,42 @@ function SessionItem({
   );
 }
 
-export function WorkSessionView({
-  scope,
-  session,
-  client,
-  copy,
-  locale,
-  onBack,
-  change,
-}: Props) {
-  const [items, setItems] = useState<WorkSessionTimelineItem[]>();
-  const [current, setCurrent] = useState(session);
-  const [before, setBefore] = useState<bigint>();
-  const history = useRef<WorkSessionTimelineItem[] | undefined>(undefined);
-  const reads = useRef(Promise.resolve());
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [confirmAll, setConfirmAll] = useState(false);
-  const [resend, setResend] = useState<WorkSessionTimelineItem>();
-  const resendRequests = useRef(new Map<string, string>());
-  const allRequest = useRef<string | undefined>(undefined);
-  const pending = useRef<{ id: string; text: string } | undefined>(undefined);
-  const active = useRef(true);
-  const load = useCallback(
-    (cursor?: bigint) => {
-      const read = reads.current.then(async () => {
-        if (!active.current) return;
-        const response = await client.history({
-          scope,
-          before: cursor,
-          limit: 24,
-        });
-        const previous = history.current;
-        const latest = cursor == null ? previous?.at(-1)?.ordinal : undefined;
-        const byOrdinal = new Map(
-          previous?.map((item) => [item.ordinal, item]),
-        );
-        response.items.forEach((item) => byOrdinal.set(item.ordinal, item));
-        let gap = response.nextBefore;
-        // Bridge to the contiguous range already displayed after reconnect or resume.
-        while (
-          active.current &&
-          latest != null &&
-          gap != null &&
-          gap > latest + 1n
-        ) {
-          const page = await client.history({ scope, before: gap, limit: 24 });
-          page.items.forEach((item) => byOrdinal.set(item.ordinal, item));
-          if (page.nextBefore != null && page.nextBefore >= gap) {
-            throw new Error("Work session timeline cursor did not advance");
-          }
-          gap = page.nextBefore;
-        }
-        if (!active.current) return;
-        if (response.session) setCurrent(response.session);
-        const merged = [...byOrdinal.values()].sort((a, b) =>
-          a.ordinal < b.ordinal ? -1 : a.ordinal > b.ordinal ? 1 : 0,
-        );
-        history.current = merged;
-        setItems(merged);
-        if (cursor != null || previous == null) setBefore(response.nextBefore);
-      });
-      reads.current = read.catch(() => undefined);
-      return read;
-    },
-    [client, scope],
+export function WorkSessionView(props: WorkSessionViewProps) {
+  const state = useWorkSessionView(props);
+  const { scope, client, locale } = props;
+  const approvals = scope.task && (
+    <WorkSessionApprovals
+      client={client}
+      agentId={scope.task.agentId}
+      sessionId={scope.sessionId}
+      locale={locale}
+    />
   );
-  useEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    void load().catch(() => {
-      if (active.current) setError(copy.loadError);
-    });
-  }, [load, change, copy.loadError]);
+  return <WorkSessionScreen {...state} approvals={approvals} />;
+}
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    const text = message.trim();
-    if (!text || busy) return;
-    const draft =
-      pending.current?.text === text
-        ? pending.current
-        : { id: crypto.randomUUID(), text };
-    pending.current = draft;
-    setError("");
-    setBusy(true);
-    try {
-      await client.instruct({ scope, requestId: draft.id, text: draft.text });
-      if (!active.current) return;
-      pending.current = undefined;
-      setMessage((previous) => (previous.trim() === text ? "" : previous));
-      await load();
-    } catch {
-      if (active.current) setError(copy.sendError);
-    } finally {
-      if (active.current) setBusy(false);
-    }
-  }
-
-  async function stop(all: boolean) {
-    if (busy) return;
-    setError("");
-    setBusy(true);
-    try {
-      if (all) {
-        if (!scope.task) return;
-        allRequest.current ??= crypto.randomUUID();
-        await client.stopAll({
-          agentId: scope.task.agentId,
-          requestId: allRequest.current,
-        });
-        allRequest.current = undefined;
-        setConfirmAll(false);
-      } else {
-        await client.stop({ scope, generation: current.generation });
-      }
-      await load();
-    } catch {
-      if (active.current) setError(copy.stopError);
-    } finally {
-      if (active.current) setBusy(false);
-    }
-  }
-
-  async function resendInstruction() {
-    const original = resend?.resendInstructionId;
-    const text = resend?.instructionText;
-    if (!original || !text || busy) return;
-    const requestId =
-      resendRequests.current.get(original) ?? crypto.randomUUID();
-    resendRequests.current.set(original, requestId);
-    setBusy(true);
-    setError("");
-    try {
-      await client.instruct({
-        scope,
-        requestId,
-        text,
-        replacesInstructionId: original,
-      });
-      resendRequests.current.delete(original);
-      if (!active.current) return;
-      history.current = history.current?.map((item) =>
-        item.resendInstructionId === original
-          ? { ...item, resendInstructionId: undefined }
-          : item,
-      );
-      setItems(history.current);
-      setResend(undefined);
-      await load();
-    } catch {
-      if (active.current) setError(copy.sendError);
-    } finally {
-      if (active.current) setBusy(false);
-    }
-  }
-
+export function WorkSessionScreen({
+  copy,
+  onBack,
+  items,
+  current,
+  before,
+  message,
+  error,
+  busy,
+  confirmAll,
+  resend,
+  setMessage,
+  setConfirmAll,
+  setResend,
+  reload,
+  confirmResend,
+  send,
+  stop,
+  resendInstruction,
+  expandItem,
+  approvals,
+}: ReturnType<typeof useWorkSessionView> & { approvals?: ReactNode }) {
   return (
     <Stack gap="md">
       <Group wrap="nowrap" justify="space-between">
@@ -428,42 +232,33 @@ export function WorkSessionView({
         <RetryNotice
           message={error}
           retryLabel={copy.reload}
-          onRetry={() =>
-            void load()
-              .then(() => setError(""))
-              .catch(() => setError(copy.loadError))
-          }
+          onRetry={() => reload()}
         />
       )}
       {items && error && <Alert role="alert">{error}</Alert>}
       {before != null && (
-        <Button
-          variant="default"
-          onClick={() =>
-            void load(before).catch(() => setError(copy.loadError))
-          }
-        >
+        <Button variant="default" onClick={() => reload(before)}>
           {copy.more}
         </Button>
       )}
       <Stack gap="md" aria-label={copy.session}>
-        {items?.map((item) => (
+        {items?.map(({ item, expanded, canExpand, reading, failed }) => (
           <div key={item.ordinal.toString()}>
             <SessionItem
               item={item}
               copy={copy}
-              scope={scope}
-              client={client}
+              expanded={expanded}
+              canExpand={canExpand}
+              reading={reading}
+              failed={failed}
+              onExpand={() => void expandItem(item)}
             />
             {item.resendInstructionId && (
               <Button
                 variant="default"
                 size="compact-sm"
                 disabled={busy}
-                onClick={() => {
-                  setError("");
-                  setResend(item);
-                }}
+                onClick={() => confirmResend(item)}
               >
                 {copy.resend}
               </Button>
@@ -471,14 +266,7 @@ export function WorkSessionView({
           </div>
         ))}
       </Stack>
-      {scope.task && (
-        <WorkSessionApprovals
-          client={client}
-          agentId={scope.task.agentId}
-          sessionId={scope.sessionId}
-          locale={locale}
-        />
-      )}
+      {approvals}
       <Modal
         opened={confirmAll}
         onClose={() => setConfirmAll(false)}
@@ -507,7 +295,10 @@ export function WorkSessionView({
       </Modal>
       {current.canInstruct && (
         <form
-          onSubmit={(event) => void send(event)}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
           className={classes.compose}
         >
           <Textarea

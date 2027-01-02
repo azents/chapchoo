@@ -1,0 +1,49 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type {
+  WorkSessionList as WorkSessionResult,
+  WorkSessionRow,
+} from "@chapchoo/rpc-client/wire/computers";
+import type { WorkSessionClient } from "../agentTaskClient";
+import { affects, useChanges } from "../changes";
+import { workSessionCopy } from "../workSessionCopy";
+
+type Props = {
+  agentId: string;
+  taskId: string;
+  locale: string;
+  client: WorkSessionClient;
+  openSession: (session: WorkSessionRow) => void;
+};
+
+export function useWorkSessionList({
+  agentId,
+  taskId,
+  locale,
+  client,
+  openSession,
+}: Props) {
+  const [result, setResult] = useState<WorkSessionResult>();
+  const [revision, setRevision] = useState(0);
+  const changes = useChanges();
+  const copy = workSessionCopy(locale);
+  useEffect(() => {
+    return changes?.observe((change) => {
+      if (affects(change, agentId)) setRevision((value) => value + 1);
+    });
+  }, [agentId, changes]);
+  useEffect(() => {
+    let current = true;
+    void client
+      .list({ agentId, taskId })
+      .then((result) => {
+        if (current) setResult(result);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [agentId, client, revision, taskId]);
+  return { result, copy, locale, openSession };
+}

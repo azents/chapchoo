@@ -1,53 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Group, Stack, Text, UnstyledButton } from "@mantine/core";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
-import type {
-  WorkSessionList as WorkSessionResult,
-  WorkSessionRow,
-} from "@chapchoo/rpc-client/wire/computers";
-import type { WorkSessionClient } from "./agentTaskClient";
-import { affects, useChanges } from "./changes";
-import { workSessionCopy } from "./workSessionCopy";
+import { createReactContainer } from "@chapchoo/ui/createReactContainer";
+import { useWorkSessionList } from "./containers/useWorkSessionList";
 import classes from "./WorkSessionView.module.css";
 
-type Props = {
-  agentId: string;
-  taskId: string;
-  locale: string;
-  client: WorkSessionClient;
-  openSession: (session: WorkSessionRow) => void;
-};
-
-export function WorkSessionList({
-  agentId,
-  taskId,
+export function WorkSessionListView({
+  result,
+  copy,
   locale,
-  client,
   openSession,
-}: Props) {
-  const [result, setResult] = useState<WorkSessionResult>();
-  const [revision, setRevision] = useState(0);
-  const changes = useChanges();
-  const copy = workSessionCopy(locale);
-  useEffect(() => {
-    return changes?.observe((change) => {
-      if (affects(change, agentId)) setRevision((value) => value + 1);
-    });
-  }, [agentId, changes]);
-  useEffect(() => {
-    let current = true;
-    void client
-      .list({ agentId, taskId })
-      .then((result) => {
-        if (current) setResult(result);
-      })
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, [agentId, client, revision, taskId]);
+}: ReturnType<typeof useWorkSessionList>) {
   if (!result?.sessions.length) return null;
   const labels: Readonly<Record<string, string>> = copy.report;
   const time = new Intl.DateTimeFormat(locale, {
@@ -103,3 +67,9 @@ export function WorkSessionList({
     </Stack>
   );
 }
+
+export const WorkSessionList = createReactContainer(
+  "WorkSessionList",
+  useWorkSessionList,
+  WorkSessionListView,
+);

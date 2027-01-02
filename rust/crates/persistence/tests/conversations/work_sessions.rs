@@ -686,9 +686,24 @@ async fn exercise_sessions(
         .ok_or("Missing explicit resend")?;
     assert_eq!(resent.id, resent_id);
     assert_eq!(resent.text, owner_text);
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &resent.id)
+            .await?
+    );
     store
         .settle_work_instruction(route(), generation, &resent.id, WorkInboxOutcome::Inserted)
         .await?;
+    store
+        .settle_work_instruction(route(), generation, &resent.id, WorkInboxOutcome::Uncertain)
+        .await?;
+    let latest_instruction = store
+        .work_session_timeline(&owner, &timeline, fixture.now)
+        .await?;
+    assert_eq!(
+        latest_instruction.items[0].instruction_state.as_deref(),
+        Some("DELIVERED")
+    );
 
     let main_after_start = store
         .current_conversation(&owner, agent, fixture.now)
