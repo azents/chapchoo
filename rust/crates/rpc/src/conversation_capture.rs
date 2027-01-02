@@ -232,6 +232,12 @@ impl ConnectorCapture for ConversationCaptureServices {
     ) -> Result<Response<wire::OptionalWorkInstruction>, Status> {
         work_sessions::claim_instruction(self, request).await
     }
+    async fn begin_work_instruction(
+        &self,
+        request: Request<wire::WorkInstructionStart>,
+    ) -> Result<Response<wire::WorkSessionLaunchAdmission>, Status> {
+        work_sessions::begin_instruction(self, request).await
+    }
     async fn settle_work_instruction(
         &self,
         request: Request<wire::WorkInstructionSettlement>,

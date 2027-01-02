@@ -106,6 +106,7 @@ capture_fixture!(
     append_work_session_capture: WorkSessionCapturePiece -> captured::CapturePieceResult,
     check_work_session_stop: WorkSessionGeneration -> captured::WorkSessionStopStatus,
     claim_work_instruction: WorkSessionGeneration -> captured::OptionalWorkInstruction,
+    begin_work_instruction: WorkInstructionStart -> captured::WorkSessionLaunchAdmission,
     settle_work_instruction: WorkInstructionSettlement -> (),
     poll_work_session_request: WorkSessionRequest -> captured::WorkSessionRequestAnswer,
     accept_work_session_report: WorkSessionReport -> captured::WorkSessionReportReceipt,

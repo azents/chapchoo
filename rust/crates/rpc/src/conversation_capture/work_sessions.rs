@@ -509,6 +509,32 @@ pub(super) async fn claim_instruction(
     }))
 }
 
+pub(super) async fn begin_instruction(
+    control: &ConversationCaptureServices,
+    request: Request<wire::WorkInstructionStart>,
+) -> Result<Response<wire::WorkSessionLaunchAdmission>, Status> {
+    control.admit()?;
+    let credential = actor(&request)?;
+    let value = request.into_inner();
+    let generation = value
+        .generation
+        .ok_or_else(|| Status::invalid_argument("Work instruction generation is required"))?;
+    let route = generation_route(&generation)?;
+    let authenticated = source(read_origin(route)?, &credential);
+    let launch_granted = control
+        .service
+        .begin_work_instruction(
+            scope(route, &authenticated),
+            &generation.generation_id,
+            &value.instruction_id,
+        )
+        .await
+        .map_err(status)?;
+    Ok(Response::new(wire::WorkSessionLaunchAdmission {
+        launch_granted,
+    }))
+}
+
 pub(super) async fn settle_instruction(
     control: &ConversationCaptureServices,
     request: Request<wire::WorkInstructionSettlement>,

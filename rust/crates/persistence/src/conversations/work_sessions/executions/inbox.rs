@@ -81,7 +81,15 @@ impl Store {
 
             let now = crate::directory::database_now!(connection, dialect);
             let id = EntityId::generate(now)?;
-            let state = if worker.stop_requested_at.is_some() || worker.state == "STOPPED" {
+            let session_stopped = diesel::sql_query(dialect.query(
+                "SELECT id FROM work_sessions WHERE id=? AND starts_stopped_at IS NOT NULL",
+            ))
+            .bind::<IdentitySql, _>(worker.session_id)
+            .get_result::<LockedTeam>(connection)
+            .await
+            .optional()?
+            .is_some();
+            let state = if worker.stop_requested_at.is_some() || session_stopped || worker.state == "STOPPED" {
                 "STOPPED"
             } else {
                 "PENDING"

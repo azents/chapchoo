@@ -272,6 +272,7 @@ pub mod conversations {
         OptionalWorkInstruction,
         WorkInstruction,
         WorkInstructionSettlement,
+        WorkInstructionStart,
         WorkSessionEnded,
         OwnerConversationRequest,
         OwnerCallLeaseRequest,

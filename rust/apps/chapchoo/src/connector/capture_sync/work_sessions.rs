@@ -40,8 +40,13 @@ struct Running {
     outcome_reported: bool,
     stop_requested: bool,
     stop_dispatched: bool,
+    instruction: Option<InstructionDelivery>,
 }
 
+enum InstructionDelivery {
+    Selected(captured::WorkInstruction),
+    Settlement(captured::WorkInstructionSettlement),
+}
 impl WorkSessions {
     pub(super) fn new(native: NativeHandle) -> Self {
         Self {
@@ -283,6 +288,7 @@ impl State {
                 outcome_reported: false,
                 stop_requested: false,
                 stop_dispatched: false,
+                instruction: None,
             },
         );
         Ok(())
@@ -339,8 +345,8 @@ impl State {
             {
                 tracing::debug!("Work session requests will reconcile from the live responder");
             }
-            if worker.outcome.is_none()
-                && !worker.stop_requested
+            if (matches!(worker.instruction, Some(InstructionDelivery::Settlement(_)))
+                || worker.outcome.is_none() && !worker.stop_requested)
                 && route.is_open()
                 && worker
                     .synchronize_instruction(client, key, route)
@@ -455,14 +461,27 @@ impl Running {
         key: &BearerSecret,
         route: &chapchoo_harness::ContinuationRoute,
     ) -> Result<(), AppError> {
-        let Some(instruction) = client
-            .claim_work_instruction(request(self.generation.clone(), key)?)
-            .await?
-            .into_inner()
-            .instruction
-        else {
+        if let Some(InstructionDelivery::Settlement(settlement)) = &self.instruction {
+            let mut settlement = settlement.clone();
+            settlement.generation = Some(self.generation.clone());
+            client
+                .settle_work_instruction(request(settlement, key)?)
+                .await?;
+            self.instruction = None;
+            return Ok(());
+        }
+        if self.instruction.is_none() {
+            self.instruction = client
+                .claim_work_instruction(request(self.generation.clone(), key)?)
+                .await?
+                .into_inner()
+                .instruction
+                .map(InstructionDelivery::Selected);
+        }
+        let Some(InstructionDelivery::Selected(instruction)) = &self.instruction else {
             return Ok(());
         };
+        let instruction_id = instruction.id.clone();
         let author = if instruction.author_is_owner {
             "Owner instruction"
         } else {
@@ -472,13 +491,27 @@ impl Running {
         let marker = format!(
             "{}{}",
             chapchoo_domain::WORK_INSTRUCTION_INSERTION_PREFIX,
-            instruction.id
+            instruction_id
         );
-        let outcome = if route.is_open()
-            && !stop_requested(client, key, &self.generation)
-                .await
-                .unwrap_or(true)
-        {
+        if !route.is_open() {
+            return Ok(());
+        }
+        let granted = client
+            .begin_work_instruction(request(
+                captured::WorkInstructionStart {
+                    generation: Some(self.generation.clone()),
+                    instruction_id: instruction_id.clone(),
+                },
+                key,
+            )?)
+            .await?
+            .into_inner()
+            .launch_granted;
+        if !granted {
+            self.instruction = None;
+            return Ok(());
+        }
+        let outcome = if route.is_open() {
             self.send_attempted = true;
             match self
                 .session
@@ -497,16 +530,17 @@ impl Running {
         } else {
             captured::WorkInboxOutcome::HeldBeforeInsertion
         };
+        // A failed acknowledgement must retry the settlement without issuing native input again.
+        let settlement = captured::WorkInstructionSettlement {
+            generation: Some(self.generation.clone()),
+            instruction_id,
+            outcome: outcome as i32,
+        };
+        self.instruction = Some(InstructionDelivery::Settlement(settlement.clone()));
         client
-            .settle_work_instruction(request(
-                captured::WorkInstructionSettlement {
-                    generation: Some(self.generation.clone()),
-                    instruction_id: instruction.id,
-                    outcome: outcome as i32,
-                },
-                key,
-            )?)
+            .settle_work_instruction(request(settlement, key)?)
             .await?;
+        self.instruction = None;
         Ok(())
     }
 

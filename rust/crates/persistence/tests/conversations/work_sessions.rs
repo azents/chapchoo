@@ -477,6 +477,21 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
     assert!(first.author_is_owner);
     assert_eq!(first.id, owner_input);
     assert_eq!(first.text, owner_text);
+    let repeated_read = store
+        .claim_work_instruction(route(), generation)
+        .await?
+        .ok_or("The undelivered read must remain recoverable")?;
+    assert_eq!(repeated_read.id, first.id);
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &first.id)
+            .await?
+    );
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &first.id)
+            .await?
+    );
     store
         .settle_work_instruction(route(), generation, &first.id, WorkInboxOutcome::Inserted)
         .await?;
@@ -487,6 +502,11 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
     assert!(!second.author_is_owner);
     assert_eq!(second.id, agent_input);
     assert_eq!(second.text, agent_text);
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &second.id)
+            .await?
+    );
     store
         .settle_work_instruction(route(), generation, &second.id, WorkInboxOutcome::Inserted)
         .await?;
@@ -596,8 +616,31 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await,
         Err(StoreError::InvalidTransition)
     ));
+    store
+        .stop_all_work_sessions(&owner, agent, fixture.now)
+        .await?;
+    store
+        .accept_work_report(
+            route(),
+            generation,
+            &WorkReport {
+                event: &EventOccurrenceId::parse("late-result".into())?,
+                kind: WorkReportKind::Result,
+                body: &report_body,
+            },
+        )
+        .await?;
     Ok(())
 }
+
+#[derive(diesel::QueryableByName)]
+struct LateReport {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    state: String,
+}
+
+const LATE_REPORT: &str =
+    "SELECT state FROM work_session_inbox WHERE source_event_id='report:late-result'";
 
 #[test]
 fn sqlite_work_session_authority() -> Result<(), TestError> {
@@ -614,6 +657,8 @@ fn sqlite_work_session_authority() -> Result<(), TestError> {
     let fixture = runtime.block_on(fixture(&store))?;
     runtime.block_on(exercise_sessions(&store, &fixture))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+    let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
+    assert_eq!(late.state, "STOPPED");
     assert!(connection.revert_last_migration(SQLITE_MIGRATIONS).is_err());
     Ok(())
 }
@@ -646,6 +691,8 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
         let fixture = runtime.block_on(fixture(&store))?;
         runtime.block_on(exercise_sessions(&store, &fixture))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
+        let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
+        assert_eq!(late.state, "STOPPED");
         assert!(
             connection
                 .revert_last_migration(POSTGRES_MIGRATIONS)

@@ -164,7 +164,7 @@ impl Store {
         })
     }
 
-    /// Admit an instruction to this generation only. Owner instructions are selected first.
+    /// Select an instruction without admitting native insertion. A lost read can be repeated.
     pub async fn claim_work_instruction(
         &self,
         route: WorkSessionRoute<'_>,
@@ -187,18 +187,41 @@ impl Store {
             .optional()? else {
                 return Ok(None);
             };
-            diesel::sql_query(dialect.query(
-                "UPDATE work_session_instructions SET state='POSSIBLE',generation_id=? WHERE id=?",
-            ))
-            .bind::<IdentitySql, _>(generation)
-            .bind::<IdentitySql, _>(input.id)
-            .execute(connection)
-            .await?;
             Ok(Some(WorkInstruction {
                 id: input.id.to_dto(EntityKind::WorkSessionInstruction),
                 text: ConversationText::parse(input.text).map_err(|_| StoreError::Integrity)?,
                 author_is_owner: input.author == "OWNER",
             }))
+        })
+    }
+
+    /// Record possible insertion for an exact instruction before sending it to the worker.
+    pub async fn begin_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        instruction: &str,
+    ) -> Result<bool, StoreError> {
+        let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
+        let generation = EntityId::from_dto(EntityKind::WorkSessionExecution, generation)?;
+        let instruction = EntityId::from_dto(EntityKind::WorkSessionInstruction, instruction)?;
+        operation!(self, |connection, dialect| {
+            let worker = checked_generation!(self, connection, dialect, route, agent, generation);
+            if worker.state != "RUNNING" || worker.stop_requested_at.is_some() {
+                return Ok(false);
+            }
+            let granted = diesel::sql_query(dialect.query(
+                "UPDATE work_session_instructions SET state='POSSIBLE', generation_id=?
+                 WHERE id=? AND session_id=?
+                   AND (state='PENDING' OR (state='POSSIBLE' AND generation_id=?))",
+            ))
+            .bind::<IdentitySql, _>(generation)
+            .bind::<IdentitySql, _>(instruction)
+            .bind::<IdentitySql, _>(worker.session_id)
+            .bind::<IdentitySql, _>(generation)
+            .execute(connection)
+            .await?;
+            Ok(granted == 1)
         })
     }
     pub async fn settle_work_instruction(

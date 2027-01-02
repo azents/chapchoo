@@ -1103,6 +1103,11 @@ export interface WorkInstruction {
   authorIsOwner: boolean;
 }
 
+export interface WorkInstructionStart {
+  generation: WorkSessionGeneration | undefined;
+  instructionId: string;
+}
+
 export interface WorkInstructionSettlement {
   generation: WorkSessionGeneration | undefined;
   instructionId: string;
@@ -12809,6 +12814,75 @@ export const WorkInstruction: MessageFns<WorkInstruction> = {
   },
 };
 
+function createBaseWorkInstructionStart(): WorkInstructionStart {
+  return { generation: undefined, instructionId: "" };
+}
+
+export const WorkInstructionStart: MessageFns<WorkInstructionStart> = {
+  encode(message: WorkInstructionStart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.instructionId !== "") {
+      writer.uint32(18).string(message.instructionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInstructionStart {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInstructionStart();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.instructionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInstructionStart>, I>>(base?: I): WorkInstructionStart {
+    return WorkInstructionStart.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInstructionStart>, I>>(object: I): WorkInstructionStart {
+    const message = createBaseWorkInstructionStart();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.instructionId = object.instructionId ?? "";
+    return message;
+  },
+};
+
 function createBaseWorkInstructionSettlement(): WorkInstructionSettlement {
   return { generation: undefined, instructionId: "", outcome: 0 };
 }
@@ -23702,6 +23776,16 @@ export const ConnectorCaptureService = {
       Buffer.from(OptionalWorkInstruction.encode(value).finish()),
     responseDeserialize: (value: Buffer): OptionalWorkInstruction => OptionalWorkInstruction.decode(value),
   },
+  beginWorkInstruction: {
+    path: "/chapchoo.conversations.ConnectorCapture/BeginWorkInstruction" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: WorkInstructionStart): Buffer => Buffer.from(WorkInstructionStart.encode(value).finish()),
+    requestDeserialize: (value: Buffer): WorkInstructionStart => WorkInstructionStart.decode(value),
+    responseSerialize: (value: WorkSessionLaunchAdmission): Buffer =>
+      Buffer.from(WorkSessionLaunchAdmission.encode(value).finish()),
+    responseDeserialize: (value: Buffer): WorkSessionLaunchAdmission => WorkSessionLaunchAdmission.decode(value),
+  },
   settleWorkInstruction: {
     path: "/chapchoo.conversations.ConnectorCapture/SettleWorkInstruction" as const,
     requestStream: false as const,
@@ -24142,6 +24226,7 @@ export interface ConnectorCaptureServer extends UntypedServiceImplementation {
   appendWorkSessionCapture: handleUnaryCall<WorkSessionCapturePiece, CapturePieceResult>;
   checkWorkSessionStop: handleUnaryCall<WorkSessionGeneration, WorkSessionStopStatus>;
   claimWorkInstruction: handleUnaryCall<WorkSessionGeneration, OptionalWorkInstruction>;
+  beginWorkInstruction: handleUnaryCall<WorkInstructionStart, WorkSessionLaunchAdmission>;
   settleWorkInstruction: handleUnaryCall<WorkInstructionSettlement, Empty>;
   pollWorkSessionRequest: handleUnaryCall<WorkSessionRequest, WorkSessionRequestAnswer>;
   acceptWorkSessionReport: handleUnaryCall<WorkSessionReport, WorkSessionReportReceipt>;
@@ -24298,6 +24383,21 @@ export interface ConnectorCaptureClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: OptionalWorkInstruction) => void,
+  ): ClientUnaryCall;
+  beginWorkInstruction(
+    request: WorkInstructionStart,
+    callback: (error: ServiceError | null, response: WorkSessionLaunchAdmission) => void,
+  ): ClientUnaryCall;
+  beginWorkInstruction(
+    request: WorkInstructionStart,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: WorkSessionLaunchAdmission) => void,
+  ): ClientUnaryCall;
+  beginWorkInstruction(
+    request: WorkInstructionStart,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: WorkSessionLaunchAdmission) => void,
   ): ClientUnaryCall;
   settleWorkInstruction(
     request: WorkInstructionSettlement,

@@ -1087,6 +1087,11 @@ export interface WorkInstruction {
   authorIsOwner: boolean;
 }
 
+export interface WorkInstructionStart {
+  generation: WorkSessionGeneration | undefined;
+  instructionId: string;
+}
+
 export interface WorkInstructionSettlement {
   generation: WorkSessionGeneration | undefined;
   instructionId: string;
@@ -12789,6 +12794,75 @@ export const WorkInstruction: MessageFns<WorkInstruction> = {
     message.id = object.id ?? "";
     message.text = object.text ?? "";
     message.authorIsOwner = object.authorIsOwner ?? false;
+    return message;
+  },
+};
+
+function createBaseWorkInstructionStart(): WorkInstructionStart {
+  return { generation: undefined, instructionId: "" };
+}
+
+export const WorkInstructionStart: MessageFns<WorkInstructionStart> = {
+  encode(message: WorkInstructionStart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.generation !== undefined) {
+      WorkSessionGeneration.encode(message.generation, writer.uint32(10).fork()).join();
+    }
+    if (message.instructionId !== "") {
+      writer.uint32(18).string(message.instructionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WorkInstructionStart {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseWorkInstructionStart();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.generation = WorkSessionGeneration.decode(reader, reader.uint32());
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.instructionId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<WorkInstructionStart>, I>>(base?: I): WorkInstructionStart {
+    return WorkInstructionStart.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WorkInstructionStart>, I>>(object: I): WorkInstructionStart {
+    const message = createBaseWorkInstructionStart();
+    message.generation = (object.generation !== undefined && object.generation !== null)
+      ? WorkSessionGeneration.fromPartial(object.generation)
+      : undefined;
+    message.instructionId = object.instructionId ?? "";
     return message;
   },
 };

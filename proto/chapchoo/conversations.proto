@@ -566,6 +566,7 @@ service ConnectorCapture {
   rpc AppendWorkSessionCapture(WorkSessionCapturePiece) returns (CapturePieceResult);
   rpc CheckWorkSessionStop(WorkSessionGeneration) returns (WorkSessionStopStatus);
   rpc ClaimWorkInstruction(WorkSessionGeneration) returns (OptionalWorkInstruction);
+  rpc BeginWorkInstruction(WorkInstructionStart) returns (WorkSessionLaunchAdmission);
   rpc SettleWorkInstruction(WorkInstructionSettlement) returns (google.protobuf.Empty);
   rpc PollWorkSessionRequest(WorkSessionRequest) returns (WorkSessionRequestAnswer);
   rpc AcceptWorkSessionReport(WorkSessionReport) returns (WorkSessionReportReceipt);
@@ -672,6 +673,10 @@ message WorkInstruction {
   string id = 1;
   string text = 2;
   bool author_is_owner = 3;
+}
+message WorkInstructionStart {
+  WorkSessionGeneration generation = 1;
+  string instruction_id = 2;
 }
 message WorkInstructionSettlement {
   WorkSessionGeneration generation = 1;

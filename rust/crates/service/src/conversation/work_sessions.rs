@@ -34,6 +34,18 @@ impl ConversationService {
         Ok(self.store.claim_work_instruction(route, generation).await?)
     }
 
+    pub async fn begin_work_instruction(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        instruction: &str,
+    ) -> Result<bool, ServiceError> {
+        Ok(self
+            .store
+            .begin_work_instruction(route, generation, instruction)
+            .await?)
+    }
+
     pub async fn settle_work_instruction(
         &self,
         route: WorkSessionRoute<'_>,
