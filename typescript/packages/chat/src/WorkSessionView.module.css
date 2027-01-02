@@ -5,8 +5,12 @@
 }
 
 .item[data-author="OWNER"] {
-  align-self: flex-end;
+  width: fit-content;
   max-width: 85%;
+  margin-inline-start: auto;
+}
+
+.ownerBubble {
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-lg);
   background: var(--mantine-color-default-hover);
@@ -41,11 +45,31 @@
   justify-self: end;
 }
 
-.sessionRow {
+.sessionRows {
   border: 1px solid var(--mantine-color-default-border);
   border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-default);
+  overflow: hidden;
+}
+
+.sessionRow {
+  min-height: 44px;
   padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
   width: 100%;
+}
+
+.sessionRow + .sessionRow {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.sessionRow:focus-visible {
+  outline-offset: -2px;
+}
+
+.rowStatus {
+  max-width: 32%;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 
 .sessionRow:hover {
@@ -56,4 +80,19 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.senderAvatar {
+  width: 24px;
+  height: 24px;
+}
+
+.harnessMark {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  background: currentColor;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
 }

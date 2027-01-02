@@ -50,6 +50,8 @@ export function useWorkSessionApprovals({
 }) {
   const [requests, setRequests] = useState<WorkSessionLiveApproval[]>([]);
   const [checkedNotification, setCheckedNotification] = useState<string>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const retry = useRef<() => void>(() => undefined);
   const changes = useChanges();
   const notificationId = notification?.id;
   useEffect(() => {
@@ -57,18 +59,25 @@ export function useWorkSessionApprovals({
     let latest = 0;
     const refresh = async () => {
       const epoch = ++latest;
-      const result = await client.approvals({ agentId }).catch(() => undefined);
-      if (active && epoch === latest) {
-        setRequests(result?.requests ?? []);
+      try {
+        const result = await client.approvals({ agentId });
+        if (!active || epoch !== latest) return;
+        setRequests(result.requests);
         setCheckedNotification(notificationId);
+        setLoadFailed(false);
+      } catch {
+        if (!active || epoch !== latest) return;
+        setLoadFailed(true);
       }
     };
+    retry.current = () => void refresh();
     void refresh();
     const unsubscribe = changes?.observe((change) => {
       if (affects(change, agentId)) void refresh();
     });
     return () => {
       active = false;
+      retry.current = () => undefined;
       unsubscribe?.();
     };
   }, [agentId, changes, client, notificationId]);
@@ -94,7 +103,13 @@ export function useWorkSessionApprovals({
       ),
     );
   }
-  return { shown, notification, onAccepted };
+  return {
+    shown,
+    notification,
+    onAccepted,
+    loadFailed: loadFailed && (notification != null || sessionId != null),
+    reload: () => retry.current(),
+  };
 }
 
 export function useWorkSessionApproval({

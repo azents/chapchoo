@@ -118,5 +118,10 @@
     "tests": 2,
     "lines": 94,
     "reason": "XCTest exercises server field focus and pairing sheet geometry."
+  },
+  "swift/apps/chapchoo-ios/Tests/WorkSessionMessageTests.swift": {
+    "tests": 1,
+    "lines": 63,
+    "reason": "Render the actual iOS SwiftUI work-session rows with native theme assets and ImageRenderer. Check that clipped output still reaches the transcript and attach the rendered native component."
   }
 }

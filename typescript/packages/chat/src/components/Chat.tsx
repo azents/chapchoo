@@ -20,7 +20,7 @@ import {
   ScrollArea,
   Text,
 } from "@mantine/core";
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { WorkSessionApprovals } from "../WorkSessionApprovals";
 import { AgentTasks, taskCopy } from "../AgentTasks";
 import { ChatPresence } from "../ChatPresence";
@@ -41,6 +41,8 @@ import { OutgoingIcon } from "./OutgoingIcon";
 import { SelectionPopup } from "./SelectionPopup";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { WorkSummary } from "./WorkSummary";
+import { workSessionCopy } from "../workSessionCopy";
+import type { WorkSessionRow } from "@chapchoo/rpc-client/wire/computers";
 import type { ChatProps, ChatSettingsPage, VoiceFailure } from "../types";
 import type { ReactElement, ReactNode, Ref } from "react";
 
@@ -275,15 +277,24 @@ export function Chat(props: ChatProps): ReactElement {
   const sheet = props.taskSheet;
   const taskPage = sheet?.route.page;
   const taskDetail = taskPage === "detail";
+  const taskId = sheet?.route.page === "detail" ? sheet.route.id : undefined;
+  const [selectedWork, selectWork] = useState<{
+    taskId: string;
+    session: WorkSessionRow;
+  }>();
+  const workSession =
+    selectedWork?.taskId === taskId ? selectedWork?.session : undefined;
   const showTaskList =
     taskPage === "list" ||
     (sheet?.route.page === "detail" && sheet.route.from === "list");
   const detail = settingsPage ? settingsPages[settingsPage] : null;
-  const taskTitle = taskDetail
-    ? taskCopy(props.locale).detail
-    : showTaskList
-      ? taskCopy(props.locale).tasks
-      : undefined;
+  const taskTitle = workSession
+    ? workSessionCopy(props.locale).session
+    : taskDetail
+      ? taskCopy(props.locale).detail
+      : showTaskList
+        ? taskCopy(props.locale).tasks
+        : undefined;
   const showOverview = !detail && !taskTitle;
   const taskReturnFocus = useRef<HTMLElement | null>(null);
   function selectTaskRoute(
@@ -295,10 +306,12 @@ export function Chat(props: ChatProps): ReactElement {
     ) {
       taskReturnFocus.current = document.activeElement;
     }
+    selectWork(undefined);
     sheet?.navigate(route);
   }
   const goBack = (): void => {
     if (settingsPage) settingsPages.onPageChange(null);
+    else if (workSession) selectWork(undefined);
     else if (sheet)
       sheet.navigate({
         page: sheet.route.page === "detail" ? sheet.route.from : "preview",
@@ -831,6 +844,7 @@ export function Chat(props: ChatProps): ReactElement {
           opened={props.opened}
           // Restore focus to the Chat Activity Indicator on return to the transcript.
           onExitTransitionEnd={(): void => {
+            selectWork(undefined);
             returnTo.current = null;
             if (props.historyOpened) {
               return;
@@ -878,6 +892,11 @@ export function Chat(props: ChatProps): ReactElement {
                     navigate: selectTaskRoute,
                   }}
                   agentId={agent.id}
+                  workSessionAgent={{
+                    name: agent.name,
+                    assetKey: agent.profileImage.assetKey,
+                    basePath,
+                  }}
                   locale={props.locale}
                 />
               </div>
@@ -888,7 +907,16 @@ export function Chat(props: ChatProps): ReactElement {
               <div className={classes.activityScroll}>
                 <AgentTasks
                   sheet={sheet}
+                  workSession={workSession}
+                  openWorkSession={(session) => {
+                    if (taskId) selectWork({ taskId, session });
+                  }}
                   agentId={agent.id}
+                  workSessionAgent={{
+                    name: agent.name,
+                    assetKey: agent.profileImage.assetKey,
+                    basePath,
+                  }}
                   locale={props.locale}
                 />
               </div>
@@ -928,6 +956,11 @@ export function Chat(props: ChatProps): ReactElement {
                     navigate: selectTaskRoute,
                   }}
                   agentId={agent.id}
+                  workSessionAgent={{
+                    name: agent.name,
+                    assetKey: agent.profileImage.assetKey,
+                    basePath,
+                  }}
                   locale={props.locale}
                 />
               )}

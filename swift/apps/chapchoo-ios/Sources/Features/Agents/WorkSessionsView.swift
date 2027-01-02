@@ -8,36 +8,46 @@ private typealias TimelineItem = Chapchoo_Computers_WorkSessionTimelineItem
 struct WorkSessionLinks: View {
   let active: ActiveClient
   let task: Chapchoo_Computers_AgentTaskRequest
+  let agent: ClientAgent
   @State private var state = WorkSessionListState()
 
   var body: some View {
     Group {
       if !state.sessions.isEmpty {
         Text("Work Sessions").font(.headline)
-        ForEach(state.sessions, id: \.sessionID) { session in
-          NavigationLink {
-            WorkSessionView(active: active, task: task, session: session)
-          } label: {
-            HStack(spacing: ChapchooMetrics.mediumSpacing) {
-              Image(systemName: "terminal").font(.system(size: 20))
-                .accessibilityHidden(true)
-              VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
-                Text(session.title).font(.subheadline.weight(.semibold))
-                HStack(spacing: ChapchooMetrics.smallSpacing) {
-                  Text(verbatim: "Codex")
-                  Text(verbatim: "·").accessibilityHidden(true)
-                  Text(workSessionStatus(session))
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-              }
-              Spacer(minLength: 0)
-              Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
+        VStack(spacing: 0) {
+          ForEach(state.sessions, id: \.sessionID) { session in
+            if session.sessionID != state.sessions.first?.sessionID {
+              Divider()
             }
-            .frame(minHeight: ChapchooMetrics.touchTarget)
-            .contentShape(.rect)
+            NavigationLink {
+              WorkSessionView(active: active, task: task, session: session, agent: agent)
+            } label: {
+              HStack(spacing: ChapchooMetrics.mediumSpacing) {
+                Image(.codexTemplateMark).resizable().scaledToFit().frame(width: 20, height: 20)
+                  .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+                  Text(session.title).font(.subheadline.weight(.semibold))
+                  HStack(spacing: ChapchooMetrics.smallSpacing) {
+                    Text(verbatim: "Codex")
+                    if session.hasReplaces { Text("Replacement") }
+                  }
+                  .font(.footnote)
+                  .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(workSessionStatus(session)).font(.footnote).foregroundStyle(.secondary)
+                Image(systemName: "chevron.forward").font(.caption).accessibilityHidden(true)
+              }
+              .padding(.horizontal, ChapchooTheme.contentPadding)
+              .padding(.vertical, ChapchooMetrics.smallSpacing)
+              .frame(minHeight: ChapchooMetrics.touchTarget)
+              .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
           }
         }
+        .chapchooCard()
       }
       if !state.coordination.isEmpty {
         DisclosureGroup("Recent Coordination") {
@@ -96,15 +106,20 @@ private struct WorkSessionView: View {
   let active: ActiveClient
   let task: Chapchoo_Computers_AgentTaskRequest
   let session: Session
+  let agent: ClientAgent
   @State private var state: WorkSessionState
   @State private var confirmStop = false
   @State private var confirmAll = false
   @State private var resendConfirmation: TimelineItem?
 
-  init(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, session: Session) {
+  init(
+    active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, session: Session,
+    agent: ClientAgent
+  ) {
     self.active = active
     self.task = task
     self.session = session
+    self.agent = agent
     _state = State(initialValue: WorkSessionState(active: active, task: task, session: session))
   }
 
@@ -136,7 +151,7 @@ private struct WorkSessionView: View {
         ForEach(state.items, id: \.ordinal) { item in
           let expansion = state.expansion(for: item)
           WorkSessionEvent(
-            item: item, expandedFields: expansion?.fields ?? [:],
+            item: item, agent: agent, expandedFields: expansion?.fields ?? [:],
             loading: expansion?.loading == true, failed: expansion?.failed == true
           ) {
             Task { await state.expand(item) }
@@ -437,23 +452,50 @@ private final class WorkSessionState {
   }
 }
 
-private struct WorkSessionEvent: View {
-  let item: TimelineItem
+func workSessionMessage(_ bytes: Data, truncated: Bool) -> String {
+  struct TextPart: Decodable { let text: String }
+  let decoder = JSONDecoder()
+  func blockText(_ data: Data) -> String? {
+    (try? decoder.decode(TextPart.self, from: data).text)
+      ?? (try? decoder.decode(String.self, from: data))
+  }
+
+  let lines = bytes.split(separator: 10, omittingEmptySubsequences: false)
+  return lines.enumerated().compactMap { index, line in
+    if let text = blockText(Data(line)) { return text }
+    guard truncated, index == lines.count - 1 else { return nil }
+    let object = line.starts(with: Data(#"{"type":"text","text":""#.utf8))
+    guard object || line.first == 34 else { return nil }
+    let suffix = Data((object ? "\"}" : "\"").utf8)
+    // Closing a cut-off string can require dropping an incomplete scalar or escape.
+    for trim in 0...min(6, line.count) {
+      let prefix = line.dropLast(trim)
+      if String(bytes: prefix, encoding: .utf8) != nil,
+        let text = blockText(Data(prefix) + suffix)
+      {
+        return text
+      }
+    }
+    return nil
+  }.joined()
+}
+
+struct WorkSessionEvent: View {
+  let item: Chapchoo_Computers_WorkSessionTimelineItem
+  let agent: ClientAgent
   let expandedFields: [String: Data]
   let loading: Bool
   let failed: Bool
   let onExpand: () -> Void
 
-  private struct TextPart: Decodable { let text: String }
-
   private var message: String {
     if item.hasInstructionText { return item.instructionText }
-    let decoder = JSONDecoder()
-    return field("CONTENT").split(separator: "\n").compactMap { line in
-      let data = Data(line.utf8)
-      return (try? decoder.decode(TextPart.self, from: data).text)
-        ?? (try? decoder.decode(String.self, from: data))
-    }.joined()
+    if let expanded = expandedFields["CONTENT"] {
+      return workSessionMessage(expanded, truncated: false)
+    }
+    guard let content = item.fields.first(where: { $0.name == "CONTENT" }) else { return "" }
+    return workSessionMessage(
+      content.body, truncated: content.totalBytes > Int64(content.body.count))
   }
 
   var body: some View {
@@ -461,8 +503,10 @@ private struct WorkSessionEvent: View {
     let truncated = item.fields.filter {
       $0.totalBytes > Int64($0.body.count) && expandedFields[$0.name] == nil
     }
+    let owner = item.kind == "OWNER"
+    let assignment = item.kind == "ASSIGNMENT" || item.kind == "AGENT"
     if tool || !message.isEmpty || !truncated.isEmpty {
-      VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
+      VStack(alignment: owner ? .trailing : .leading, spacing: ChapchooMetrics.smallSpacing) {
         if tool {
           DisclosureGroup(
             field("TITLE").isEmpty ? String(localized: "Codex Activity") : field("TITLE")
@@ -472,32 +516,34 @@ private struct WorkSessionEvent: View {
             }
             Text(verbatim: output ?? message).font(.footnote.monospaced()).textSelection(.enabled)
           }
+          .padding(ChapchooTheme.contentPadding)
+          .chapchooCard()
         } else {
-          HStack {
-            Text(author).font(.caption.weight(.semibold))
+          HStack(spacing: ChapchooMetrics.smallSpacing) {
+            if assignment {
+              AgentMascot(assetKey: agent.mascot, size: 24)
+              Text(agent.name).font(.caption.weight(.semibold))
+              Text("Assignment").font(.caption).foregroundStyle(.secondary)
+            } else if owner {
+              Text("You").font(.caption).foregroundStyle(.secondary)
+            } else {
+              Text("Codex").font(.caption.weight(.semibold))
+            }
             if item.hasInstructionState {
               Text(workSessionStatus(item.instructionState)).font(.caption).foregroundStyle(
                 .secondary)
             }
           }
-          MarkdownContent(source: message).frame(maxWidth: .infinity, alignment: .leading)
+          if !message.isEmpty {
+            MessageBody(text: message, fromUser: owner)
+          }
         }
         if !truncated.isEmpty {
           Button(failed ? "Try Again" : "Show Full Item", action: onExpand)
             .disabled(loading)
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(ChapchooTheme.contentPadding)
-      .chapchooCard()
-    }
-  }
-
-  private var author: LocalizedStringKey {
-    switch item.kind {
-    case "OWNER": "You"
-    case "ASSIGNMENT", "AGENT": "Main Agent"
-    default: "Codex"
+      .frame(maxWidth: .infinity, alignment: owner ? .trailing : .leading)
     }
   }
 
@@ -567,9 +613,24 @@ struct WorkSessionApprovals<Content: View>: View {
     ([WorkSessionApproval], @escaping (WorkSessionApproval) -> Void) -> Content
   @State private var state = WorkSessionApprovalState()
 
+  @State private var retry = 0
+
+  private struct Lookup: Equatable {
+    let agentID: String
+    let sessionID: String?
+    let notificationID: String?
+    let retry: Int
+  }
+
   var body: some View {
     @Bindable var state = state
     return content(state.requests, state.select)
+      .safeAreaInset(edge: .top) {
+        if let error = state.lookupFailure, notificationID != nil || sessionID != nil {
+          ChapchooRetryNotice(message: error) { retry += 1 }
+            .padding(.horizontal, ChapchooTheme.contentPadding)
+        }
+      }
       .sheet(item: $state.selected) { request in
         ChatQuestionView(
           question: request.question, busy: state.busy, failure: state.failure,
@@ -582,48 +643,62 @@ struct WorkSessionApprovals<Content: View>: View {
           }
         }
       }
-      .task(id: notificationID) {
-        guard let notificationID, state.openedNotification != notificationID else { return }
-        await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
-        guard !Task.isCancelled else { return }
-        if let resolved = state.openNotification(notificationID) {
-          notificationResolved?(resolved)
-        }
-      }
-      .task(id: agentID) {
-        await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+      .task(
+        id: Lookup(
+          agentID: agentID, sessionID: sessionID, notificationID: notificationID, retry: retry
+        )
+      ) {
+        await refresh()
         for await _ in active.changes.updates(.agent(agentID)) {
-          await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+          await refresh()
         }
       }
   }
 
+  private func refresh() async {
+    do {
+      try await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+      if let notificationID, let resolved = try state.openNotification(notificationID) {
+        notificationResolved?(resolved)
+      }
+      state.lookupFailure = nil
+    } catch {
+      if !Task.isCancelled { state.lookupFailure = ClientModel.message(error) }
+    }
+  }
 }
 
 @MainActor
 @Observable
 private final class WorkSessionApprovalState {
-  private(set) var openedNotification: String?
+  private var openedNotification: String?
+  private var unavailableNotifications: Set<String> = []
   private(set) var requests: [WorkSessionApproval] = []
   var selected: WorkSessionApproval?
+  var lookupFailure: String?
   private(set) var busy = false
   private(set) var failure: String?
 
-  func refresh(active: ActiveClient, agentID: String, sessionID: String?) async {
+  func refresh(active: ActiveClient, agentID: String, sessionID: String?) async throws {
     var input = Chapchoo_Computers_AgentRequest()
     input.agentID = agentID
-    guard let result = try? await active.workSessionApprovals(input), !Task.isCancelled else {
-      return
-    }
+    let result = try await active.workSessionApprovals(input)
+    try Task.checkCancellation()
+    var unavailable: Set<String> = []
     requests = result.requests.compactMap { request in
-      guard sessionID == nil || request.scope.sessionID == sessionID,
+      guard sessionID == nil || request.scope.sessionID == sessionID else { return nil }
+      guard
         let content = try? decodeLiveQuestion(request.kind, bytes: request.question, session: nil)
-      else { return nil }
+      else {
+        unavailable.insert(request.notificationID)
+        return nil
+      }
       return WorkSessionApproval(
         wire: request,
         question: LiveChatQuestion(
           token: request.responder, content: content, target: .init(), conversationID: ""))
     }
+    unavailableNotifications = unavailable
   }
 
   func select(_ request: WorkSessionApproval) {
@@ -631,8 +706,11 @@ private final class WorkSessionApprovalState {
     selected = request
   }
 
-  func openNotification(_ notificationID: String) -> Bool? {
+  func openNotification(_ notificationID: String) throws -> Bool? {
     guard openedNotification != notificationID else { return nil }
+    guard !unavailableNotifications.contains(notificationID) else {
+      throw ClientFailure.invalidResponse
+    }
     openedNotification = notificationID
     guard let request = requests.first(where: { $0.wire.notificationID == notificationID }) else {
       return false
@@ -659,7 +737,7 @@ private final class WorkSessionApprovalState {
       selected = nil
     } catch {
       failure = ClientModel.message(error)
-      await refresh(active: active, agentID: agentID, sessionID: sessionID)
+      try? await refresh(active: active, agentID: agentID, sessionID: sessionID)
     }
   }
 }

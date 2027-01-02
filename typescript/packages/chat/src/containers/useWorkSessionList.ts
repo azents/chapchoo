@@ -14,6 +14,7 @@ type Props = {
   taskId: string;
   locale: string;
   client: WorkSessionClient;
+  basePath?: string;
   openSession: (session: WorkSessionRow) => void;
 };
 
@@ -23,6 +24,7 @@ export function useWorkSessionList({
   locale,
   client,
   openSession,
+  basePath = "",
 }: Props) {
   const [result, setResult] = useState<WorkSessionResult>();
   const [revision, setRevision] = useState(0);
@@ -45,5 +47,5 @@ export function useWorkSessionList({
       current = false;
     };
   }, [agentId, client, revision, taskId]);
-  return { result, copy, locale, openSession };
+  return { result, copy, locale, openSession, basePath };
 }

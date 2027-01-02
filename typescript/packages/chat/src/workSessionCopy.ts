@@ -1,6 +1,6 @@
 const en = {
   session: "Work sessions",
-  agent: "Main agent",
+  assignment: "Assignment",
   owner: "You",
   tool: "Tool activity",
   more: "Load earlier messages",
@@ -52,7 +52,7 @@ const en = {
 
 const ko: typeof en = {
   session: "작업 세션",
-  agent: "메인 에이전트",
+  assignment: "업무 지시",
   owner: "나",
   tool: "도구 활동",
   more: "이전 메시지 불러오기",
@@ -104,7 +104,7 @@ const ko: typeof en = {
 
 const ja: typeof en = {
   session: "作業セッション",
-  agent: "メインエージェント",
+  assignment: "作業指示",
   owner: "あなた",
   tool: "ツールの動作",
   more: "以前のメッセージを読み込む",
@@ -156,7 +156,7 @@ const ja: typeof en = {
 
 const fr: typeof en = {
   session: "Sessions de travail",
-  agent: "Agent principal",
+  assignment: "Consigne",
   owner: "Vous",
   tool: "Activité des outils",
   more: "Charger les messages précédents",

@@ -129,6 +129,18 @@ def main():
         },
     )
     update_input(codex_image / "logo.svg", (codex / "logo.svg").read_bytes())
+    codex_template = CATALOG / "CodexTemplateMark.imageset"
+    catalog_entry(
+        codex_template,
+        {
+            "images": [{"filename": "mark.svg", "idiom": "universal"}],
+            "properties": {
+                "preserves-vector-representation": True,
+                "template-rendering-intent": "template",
+            },
+        },
+    )
+    update_input(codex_template / "mark.svg", (codex / "mark.svg").read_bytes())
     update_input(
         GENERATED / "CodexArtworkLicense.txt", (codex / "LICENSE").read_bytes()
     )

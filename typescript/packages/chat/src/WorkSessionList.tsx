@@ -11,6 +11,7 @@ export function WorkSessionListView({
   copy,
   locale,
   openSession,
+  basePath,
 }: ReturnType<typeof useWorkSessionList>) {
   if (!result?.sessions.length) return null;
   const labels: Readonly<Record<string, string>> = copy.report;
@@ -24,28 +25,37 @@ export function WorkSessionListView({
       <Text component="h3" size="md" fw={600}>
         {copy.session}
       </Text>
-      {result.sessions.map((session) => (
-        <UnstyledButton
-          key={session.sessionId}
-          className={classes.sessionRow}
-          onClick={() => openSession(session)}
-        >
-          <Group wrap="nowrap">
-            <NavigationIcon name="monitor" />
-            <Stack gap={3} className={classes.rowLabel}>
-              <Text fw={600}>{session.title}</Text>
-              <Text size="xs" c="dimmed">
-                Codex ·{" "}
+      <div className={classes.sessionRows}>
+        {result.sessions.map((session) => (
+          <UnstyledButton
+            key={session.sessionId}
+            className={classes.sessionRow}
+            onClick={() => openSession(session)}
+          >
+            <Group wrap="nowrap">
+              <span
+                aria-hidden="true"
+                className={classes.harnessMark}
+                style={{
+                  maskImage: `url(${basePath}/design-assets/icons/codex/mark.svg)`,
+                }}
+              />
+              <Stack gap={3} className={classes.rowLabel}>
+                <Text fw={600}>{session.title}</Text>
+                <Text size="xs" c="dimmed">
+                  Codex{session.replaces ? " · " + copy.replacement : ""}
+                </Text>
+              </Stack>
+              <Text size="xs" c="dimmed" className={classes.rowStatus}>
                 {session.awaitingApproval
                   ? copy.approval
                   : states[session.state]}
-                {session.replaces ? " · " + copy.replacement : ""}
               </Text>
-            </Stack>
-            <NavigationIcon name="forward" size="sm" />
-          </Group>
-        </UnstyledButton>
-      ))}
+              <NavigationIcon name="forward" size="sm" />
+            </Group>
+          </UnstyledButton>
+        ))}
+      </div>
       {result.coordination.length > 0 && (
         <details className={classes.tool}>
           <summary>{copy.coordination}</summary>

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ActionIcon,
   Alert,
   Button,
   Group,
@@ -11,7 +12,7 @@ import {
   Textarea,
 } from "@mantine/core";
 import type { ReactNode } from "react";
-import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
+import { CharacterArtwork } from "@chapchoo/ui/CharacterArtwork";
 import { LoadingFeedback, RetryNotice } from "@chapchoo/ui/Feedback";
 import { ConversationMarkdown } from "./components/ConversationMarkdown";
 import type { WorkSessionTimelineItem } from "@chapchoo/rpc-client/wire/computers";
@@ -27,30 +28,50 @@ function decode(body: Uint8Array): string {
   return new TextDecoder().decode(body);
 }
 
+function blockText(line: string): string | undefined {
+  try {
+    const block: unknown = JSON.parse(line);
+    if (typeof block === "string") return block;
+    if (
+      block != null &&
+      typeof block === "object" &&
+      "text" in block &&
+      typeof block.text === "string"
+    ) {
+      return block.text;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function partialBlockText(line: string): string {
+  const object = line.startsWith('{"type":"text","text":"');
+  if (!object && !line.startsWith('"')) return "";
+  // Closing a cut-off string can require dropping an incomplete JSON escape.
+  for (let trim = 0; trim <= 6; trim++) {
+    const prefix = line.slice(0, line.length - trim);
+    const text = blockText(prefix + (object ? '"}' : '"'));
+    if (text != null) return text;
+  }
+  return "";
+}
+
 function messageText(item: WorkSessionTimelineItem): string {
   if (item.instructionText != null) return item.instructionText;
   const content = item.fields.find((field) => field.name === "CONTENT");
   if (!content) return "";
-  return decode(content.body)
-    .split("\n")
-    .map((line) => {
-      if (!line) return "";
-      try {
-        const block: unknown = JSON.parse(line);
-        if (typeof block === "string") return block;
-        if (
-          block != null &&
-          typeof block === "object" &&
-          "text" in block &&
-          typeof block.text === "string"
-        ) {
-          return block.text;
-        }
-        return "";
-      } catch {
-        return "";
-      }
-    })
+  const truncated = BigInt(content.body.length) < content.totalBytes;
+  const lines = new TextDecoder()
+    .decode(content.body, { stream: truncated })
+    .split("\n");
+  return lines
+    .map(
+      (line, index) =>
+        blockText(line) ??
+        (truncated && index === lines.length - 1 ? partialBlockText(line) : ""),
+    )
     .join("");
 }
 
@@ -69,20 +90,16 @@ function fieldText(item: WorkSessionTimelineItem, name: string): string {
 function ItemBody({
   item,
   copy,
+  agent,
 }: {
+  agent: WorkSessionViewProps["agent"];
   item: WorkSessionTimelineItem;
   copy: Copy;
 }) {
-  const instruction =
-    item.kind === "OWNER" ||
-    item.kind === "AGENT" ||
-    item.kind === "ASSIGNMENT";
+  const assignment = item.kind === "AGENT" || item.kind === "ASSIGNMENT";
+  const instruction = item.kind === "OWNER" || assignment;
   const sender =
-    item.kind === "OWNER"
-      ? copy.owner
-      : item.kind === "AGENT" || item.kind === "ASSIGNMENT"
-        ? copy.agent
-        : "Codex";
+    item.kind === "OWNER" ? copy.owner : assignment ? agent.name : "Codex";
   if (item.kind === "TOOL" || item.kind === "PLAN") {
     const title =
       fieldText(item, "TITLE") || fieldText(item, "KIND") || copy.tool;
@@ -102,17 +119,31 @@ function ItemBody({
   if (!text) return null;
   return (
     <article className={classes.item} data-author={item.kind}>
-      <Group gap="xs">
+      <Group gap="xs" justify={item.kind === "OWNER" ? "flex-end" : undefined}>
+        {assignment && (
+          <CharacterArtwork
+            basePath={agent.basePath}
+            assetKey={agent.assetKey}
+            className={classes.senderAvatar}
+          />
+        )}
         <Text size="xs" fw={600}>
           {sender}
         </Text>
+        {assignment && (
+          <Text size="xs" c="dimmed">
+            {copy.assignment}
+          </Text>
+        )}
         {instruction && item.instructionState && (
           <Text size="xs" c="dimmed">
             {copy.state[item.instructionState]}
           </Text>
         )}
       </Group>
-      <ConversationMarkdown text={text} />
+      <div className={item.kind === "OWNER" ? classes.ownerBubble : undefined}>
+        <ConversationMarkdown text={text} />
+      </div>
     </article>
   );
 }
@@ -120,6 +151,7 @@ function ItemBody({
 function SessionItem({
   item,
   copy,
+  agent,
   expanded,
   canExpand,
   reading,
@@ -128,6 +160,7 @@ function SessionItem({
 }: {
   item: WorkSessionTimelineItem;
   copy: Copy;
+  agent: WorkSessionViewProps["agent"];
   expanded?: WorkSessionTimelineItem["fields"];
   canExpand: boolean;
   reading: boolean;
@@ -139,6 +172,7 @@ function SessionItem({
       <ItemBody
         item={expanded ? { ...item, fields: expanded } : item}
         copy={copy}
+        agent={agent}
       />
       {canExpand && (
         <Button
@@ -165,12 +199,14 @@ export function WorkSessionView(props: WorkSessionViewProps) {
       locale={locale}
     />
   );
-  return <WorkSessionScreen {...state} approvals={approvals} />;
+  return (
+    <WorkSessionScreen {...state} agent={props.agent} approvals={approvals} />
+  );
 }
 
 export function WorkSessionScreen({
+  agent,
   copy,
-  onBack,
   items,
   current,
   before,
@@ -189,23 +225,34 @@ export function WorkSessionScreen({
   resendInstruction,
   expandItem,
   approvals,
-}: ReturnType<typeof useWorkSessionView> & { approvals?: ReactNode }) {
+}: ReturnType<typeof useWorkSessionView> & {
+  agent: WorkSessionViewProps["agent"];
+  approvals?: ReactNode;
+}) {
   return (
     <Stack gap="md">
       <Group wrap="nowrap" justify="space-between">
-        <Button
-          type="button"
-          variant="default"
-          onClick={onBack}
-          leftSection={<NavigationIcon name="back" size="sm" />}
-        >
-          {copy.session}
-        </Button>
+        <Stack gap={3}>
+          <Text component="h2" fw={600}>
+            {current.title}
+          </Text>
+          <Text size="sm" c="dimmed">
+            Codex ·{" "}
+            {current.awaitingApproval
+              ? copy.approval
+              : copy.state[current.state]}
+          </Text>
+        </Stack>
         <Menu position="bottom-end">
           <Menu.Target>
-            <Button variant="default" aria-label={copy.actions} disabled={busy}>
-              <NavigationIcon name="stop" size="sm" />
-            </Button>
+            <ActionIcon
+              variant="default"
+              aria-label={copy.actions}
+              disabled={busy}
+              size="2.75rem"
+            >
+              <span aria-hidden="true">⋯</span>
+            </ActionIcon>
           </Menu.Target>
           <Menu.Dropdown>
             {current.canStop && (
@@ -218,14 +265,6 @@ export function WorkSessionScreen({
             </Menu.Item>
           </Menu.Dropdown>
         </Menu>
-      </Group>
-      <Group justify="space-between">
-        <Text component="h2" fw={600}>
-          {current.title}
-        </Text>
-        <Text size="sm" c="dimmed">
-          {current.awaitingApproval ? copy.approval : copy.state[current.state]}
-        </Text>
       </Group>
       {!items && !error && <LoadingFeedback message={copy.loading} />}
       {!items && error && (
@@ -247,6 +286,7 @@ export function WorkSessionScreen({
             <SessionItem
               item={item}
               copy={copy}
+              agent={agent}
               expanded={expanded}
               canExpand={canExpand}
               reading={reading}

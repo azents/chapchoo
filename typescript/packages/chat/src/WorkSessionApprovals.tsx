@@ -1,9 +1,11 @@
 "use client";
 
 import { Alert, Stack, Text } from "@mantine/core";
+import { RetryNotice } from "@chapchoo/ui/Feedback";
 import type { ReactNode } from "react";
 import { createReactContainer } from "@chapchoo/ui/createReactContainer";
 import { ConversationQuestion } from "./components/ConversationBody";
+import { chatCopy } from "./copy";
 import {
   useWorkSessionApproval,
   useWorkSessionApprovals,
@@ -12,10 +14,19 @@ import {
 export function WorkSessionApprovals(
   props: Parameters<typeof useWorkSessionApprovals>[0],
 ) {
-  const { shown, notification, onAccepted } = useWorkSessionApprovals(props);
-  if (!shown.length) return null;
+  const { shown, notification, onAccepted, loadFailed, reload } =
+    useWorkSessionApprovals(props);
+  if (!shown.length && !loadFailed) return null;
+  const copy = chatCopy(props.locale);
   return (
     <WorkSessionApprovalsView>
+      {loadFailed && (
+        <RetryNotice
+          message={copy.serverRequestError}
+          retryLabel={copy.retry}
+          onRetry={reload}
+        />
+      )}
       {shown.map((request) => (
         <WorkSessionApproval
           key={request.generation + ":" + request.responder}

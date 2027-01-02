@@ -491,7 +491,7 @@ private struct AgentTaskDetailView: View {
       if let document = model.document {
         MarkdownContent(source: document.text).frame(maxWidth: .infinity, alignment: .leading)
       }
-      WorkSessionLinks(active: model.active, task: model.task)
+      WorkSessionLinks(active: model.active, task: model.task, agent: model.agent)
       schedules(activity.schedules)
       runs(task, activity: activity)
       if snapshot.detail.hasHandover_p {

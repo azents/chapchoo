@@ -11,7 +11,7 @@ import { useWorkSessionFields } from "./useWorkSessionFields";
 
 export type WorkSessionViewCopy = {
   session: string;
-  agent: string;
+  assignment: string;
   owner: string;
   tool: string;
   more: string;
@@ -38,8 +38,8 @@ export type WorkSessionViewProps = {
   session: WorkSessionRow;
   client: WorkSessionClient;
   copy: WorkSessionViewCopy;
+  agent: { name: string; assetKey: string; basePath?: string };
   locale: string;
-  onBack: () => void;
   change: unknown;
 };
 
@@ -48,7 +48,6 @@ export function useWorkSessionView({
   session,
   client,
   copy,
-  onBack,
   change,
 }: WorkSessionViewProps) {
   const [items, setItems] = useState<WorkSessionTimelineItem[]>();
@@ -225,7 +224,6 @@ export function useWorkSessionView({
 
   return {
     copy,
-    onBack,
     items: displayItems,
     current,
     before,

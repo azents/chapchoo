@@ -1420,7 +1420,9 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
   expect(unexpected).toEqual([]);
 });
 
-test("opens a task report while the transcript is idle", async ({ page }) => {
+test("opens a task report while the transcript is idle", async ({
+  page,
+}, testInfo) => {
   await installChatChanges(page);
   // Storybook does not install the App Router's native History integration.
   await page.addInitScript(() => {
@@ -1441,6 +1443,22 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
     revision: 1n,
     state: tasks.AgentTaskState.AGENT_TASK_STATE_ACTIVE,
   });
+  const worker = tasks.WorkSessionRow.fromPartial({
+    sessionId: "cover-worker",
+    title: "Check the cover copy",
+    state: "RUNNING",
+    canStop: true,
+    canInstruct: true,
+  });
+  const body = new TextEncoder().encode(
+    JSON.stringify({
+      type: "text",
+      text:
+        "I checked the cover copy. " +
+        "Detailed findings. ".repeat(240) +
+        "End of report.",
+    }) + "\n",
+  );
   await page.route(taskRpc, async (route) => {
     const payload = route.request().postDataJSON() as {
       json: { operation: string; payload: number[] };
@@ -1458,12 +1476,71 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
         return taskResponse(
           route,
           tasks.WorkSessionList.encode({
-            sessions: [],
+            sessions: [
+              worker,
+              tasks.WorkSessionRow.fromPartial({
+                sessionId: "cover-comparison",
+                title: "Compare the earlier cover",
+                state: "FINISHED",
+                canInstruct: true,
+              }),
+            ],
             limit: 5,
             isDefaultLimit: true,
             coordination: [],
           }).finish(),
         );
+      case "work_history":
+        expect(
+          tasks.WorkSessionTimelineRequest.decode(
+            Uint8Array.from(payload.json.payload),
+          ).scope?.sessionId,
+        ).toBe(worker.sessionId);
+        return taskResponse(
+          route,
+          tasks.WorkSessionTimeline.encode(
+            tasks.WorkSessionTimeline.fromPartial({
+              session: worker,
+              items: [
+                {
+                  ordinal: 1n,
+                  kind: "ASSIGNMENT",
+                  instructionText: "Check the cover.",
+                },
+                {
+                  ordinal: 2n,
+                  kind: "OWNER",
+                  instructionText: "Keep the headline.",
+                },
+                {
+                  ordinal: 3n,
+                  kind: "ASSISTANT",
+                  fields: [
+                    {
+                      name: "CONTENT",
+                      body: body.slice(0, 4096),
+                      totalBytes: BigInt(body.length),
+                    },
+                  ],
+                },
+              ],
+            }),
+          ).finish(),
+        );
+      case "work_field": {
+        const { ordinal, offset } = tasks.WorkSessionTimelineMore.decode(
+          Uint8Array.from(payload.json.payload),
+        );
+        expect(ordinal).toBe(3n);
+        return taskResponse(
+          route,
+          tasks.WorkSessionTimelineField.encode({
+            name: "CONTENT",
+            body: body.slice(offset),
+            totalBytes: BigInt(body.length),
+          }).finish(),
+        );
+      }
       case "list":
         return taskResponse(
           route,
@@ -1542,6 +1619,54 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
   await editor.fill("Keep typing");
   await page.getByRole("button", { name: /^Activity: / }).click();
   await page.getByRole("button", { name: "Revise cover" }).click();
+  const session = page.getByRole("button", { name: /Check the cover copy/ });
+  await expect(session.locator("[class*=harnessMark]")).toHaveCSS(
+    "width",
+    "20px",
+  );
+  await testInfo.attach("work-session-list", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await expect(
+    page.getByRole("button", { name: /Compare the earlier cover/ }),
+  ).toBeVisible();
+  await session.click();
+  await expect(page.locator('[data-author="ASSIGNMENT"]')).toContainText(
+    "Assignment",
+  );
+  await expect(page.locator('[data-author="OWNER"]')).toContainText(
+    "Keep the headline.",
+  );
+  const reply = page.locator('[data-author="ASSISTANT"]');
+  await expect(reply).toContainText("I checked the cover copy.");
+  await expect(reply).not.toContainText("End of report.");
+  await testInfo.attach("work-session-conversation", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    page.getByRole("button", { name: "Work session actions" }),
+  ).toBeVisible();
+  await expect(reply).toContainText("I checked the cover copy.");
+  await testInfo.attach("work-session-narrow-web", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole("button", { name: "Show full item" }).click();
+  await expect(reply).toContainText("End of report.");
+  await page.getByRole("button", { name: "Work session actions" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Stop session" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Stop all work" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(session).toBeVisible();
   await page.getByRole("button", { name: "Open the revised cover" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.locator("body")).toHaveAttribute(

@@ -55,7 +55,12 @@ export interface TaskSheet {
   openChat: (context?: TaskChatFocus) => void;
 }
 
+type WorkSessionAgent = { name: string; assetKey: string; basePath?: string };
+
 interface AgentTasksProps {
+  workSessionAgent: WorkSessionAgent;
+  workSession?: WorkSessionRow;
+  openWorkSession?: (session: WorkSessionRow) => void;
   agentId: string;
   client: AgentTaskClient;
   locale: string;
@@ -181,8 +186,14 @@ export function AgentTasks({
   sheet,
   agentId,
   locale,
+  workSessionAgent,
+  workSession,
+  openWorkSession,
 }: {
   sheet: TaskSheet;
+  workSession?: WorkSessionRow;
+  openWorkSession?: (session: WorkSessionRow) => void;
+  workSessionAgent: WorkSessionAgent;
   agentId: string;
   locale: string;
 }): ReactElement {
@@ -191,6 +202,9 @@ export function AgentTasks({
   const from = route.page === "detail" ? route.from : route.page;
   const props: AgentTasksProps = {
     ...rest,
+    workSession,
+    openWorkSession,
+    workSessionAgent,
     agentId,
     locale,
     selected,
@@ -455,7 +469,7 @@ function useTaskScreen({
 
 function TaskScreen(props: AgentTasksProps): ReactElement {
   const task = useTaskScreen(props);
-  const [session, setSession] = useState<WorkSessionRow>();
+  const session = props.workSession;
   const [revision, setRevision] = useState(0);
   const changes = useChanges();
   useEffect(
@@ -483,9 +497,9 @@ function TaskScreen(props: AgentTasksProps): ReactElement {
         scope={scope}
         session={session}
         client={props.client.work}
+        agent={props.workSessionAgent}
         locale={props.locale}
         copy={workSessionCopy(props.locale)}
-        onBack={() => setSession(undefined)}
         change={revision}
       />
     );
@@ -495,7 +509,8 @@ function TaskScreen(props: AgentTasksProps): ReactElement {
       {...task}
       workClient={props.client.work}
       agentId={props.agentId}
-      openSession={setSession}
+      basePath={props.workSessionAgent.basePath}
+      openSession={props.openWorkSession}
     />
   );
 }
@@ -524,10 +539,12 @@ function TaskPresentation({
   workClient,
   agentId,
   openSession,
+  basePath,
 }: ReturnType<typeof useTaskScreen> & {
   workClient: AgentTaskClient["work"];
   agentId: string;
-  openSession: (session: WorkSessionRow) => void;
+  basePath?: string;
+  openSession?: (session: WorkSessionRow) => void;
 }): ReactElement {
   if (load.kind === "loading")
     return <LoadingFeedback message={copy.loading} />;
@@ -735,7 +752,7 @@ function TaskPresentation({
           <ConversationMarkdown text={data.working} />
         </div>
       )}
-      {workClient && (
+      {workClient && openSession && (
         <WorkSessionList
           key={summary.taskId}
           agentId={agentId}
@@ -743,6 +760,7 @@ function TaskPresentation({
           locale={locale}
           client={workClient}
           openSession={openSession}
+          basePath={basePath}
         />
       )}
       {activity.schedules.length > 0 && (

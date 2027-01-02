@@ -1010,7 +1010,7 @@ private struct MessageRow: View {
 
 }
 
-private struct MessageBody: View {
+struct MessageBody: View {
   let text: String
   let fromUser: Bool
   var literal = false
