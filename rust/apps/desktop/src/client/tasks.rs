@@ -125,7 +125,7 @@ macro_rules! dispatch {
             ),
             WorkApprovals => $call!(
                 work_session_approvals,
-                wire::AgentRequest,
+                wire::WorkSessionApprovalQuery,
                 request,
                 $scope.agent(&request.agent_id)
             ),

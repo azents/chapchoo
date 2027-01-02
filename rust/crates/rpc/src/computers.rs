@@ -359,7 +359,7 @@ impl wire::agents_server::Agents for AgentsAdapter {
 
     async fn work_session_approvals(
         &self,
-        request: Request<wire::AgentRequest>,
+        request: Request<wire::WorkSessionApprovalQuery>,
     ) -> Result<Response<wire::WorkSessionLiveApprovals>, Status> {
         self.0.admit()?;
         let actor = input::actor(&request)?;

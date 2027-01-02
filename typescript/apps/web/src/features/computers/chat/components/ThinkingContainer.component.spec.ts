@@ -83,7 +83,9 @@ test("current execution controls thinking across idle, attention, read failure a
         };
         if (json.operation === "work_approvals") {
           value = Array.from(
-            WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+            WorkSessionLiveApprovals.encode(
+              WorkSessionLiveApprovals.create(),
+            ).finish(),
           );
         } else {
           expect(json.operation).toBe("list");

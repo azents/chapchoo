@@ -445,8 +445,9 @@ async fn exercise_sessions(
             .is_none()
     );
     let live = store
-        .list_owner_work_requests(&owner, agent, fixture.now)
-        .await?;
+        .list_owner_work_requests(&owner, agent, Default::default(), fixture.now)
+        .await?
+        .requests;
     assert_eq!(live.len(), 1);
     assert!(
         live[0]
@@ -454,6 +455,91 @@ async fn exercise_sessions(
             .as_deref()
             .is_some_and(|value| value.starts_with("work-"))
     );
+    let responders = (0..19)
+        .map(|index| format!("a-fixture-{index:02}"))
+        .collect::<Vec<_>>();
+    let large_question = vec![b'x'; 30 * 1024];
+    for (index, responder) in responders.iter().enumerate() {
+        let frame = captured_piece(i64::try_from(index)? + 4, responder, b"fixture approval")?;
+        store
+            .append_work_session_capture(route(), generation, &thread, &frame, &[])
+            .await?;
+        store
+            .poll_work_request(
+                route(),
+                generation,
+                &WorkRequestObservation {
+                    responder,
+                    occurrence: &frame.position,
+                    kind: ConversationRequestKind::Form,
+                    question: if index < 2 {
+                        &large_question
+                    } else {
+                        b"small fixture question"
+                    },
+                    remaining_ms: None,
+                },
+            )
+            .await?;
+    }
+    let listing = chapchoo_persistence::WorkApprovalQuery {
+        session_id: Some(&live[0].session_id),
+        ..Default::default()
+    };
+    let first = store
+        .list_owner_work_requests(&owner, agent, listing, fixture.now)
+        .await?;
+    assert!(first.has_more);
+    assert_eq!(first.requests.len(), 1);
+    assert_eq!(first.requests[0].responder, responders[0]);
+    let exact = store
+        .list_owner_work_requests(
+            &owner,
+            agent,
+            chapchoo_persistence::WorkApprovalQuery {
+                notification_id: live[0].notification_id.as_deref(),
+                ..Default::default()
+            },
+            fixture.now,
+        )
+        .await?;
+    assert!(!exact.has_more);
+    assert_eq!(exact.requests.len(), 1);
+    assert_eq!(exact.requests[0].responder, request.responder);
+
+    let mut listed = first
+        .requests
+        .iter()
+        .map(|row| row.responder.clone())
+        .collect::<Vec<_>>();
+    let mut boundary = (
+        first.requests[0].generation.clone(),
+        first.requests[0].responder.clone(),
+    );
+    loop {
+        let listing = chapchoo_persistence::WorkApprovalQuery {
+            session_id: Some(&live[0].session_id),
+            after: Some((&boundary.0, &boundary.1)),
+            ..Default::default()
+        };
+        let page = store
+            .list_owner_work_requests(&owner, agent, listing, fixture.now)
+            .await?;
+        listed.extend(page.requests.iter().map(|row| row.responder.clone()));
+        if !page.has_more {
+            break;
+        }
+        let last = page.requests.last().ok_or("Missing approval page cursor")?;
+        boundary = (last.generation.clone(), last.responder.clone());
+    }
+    let mut expected = responders.clone();
+    expected.push(request.responder.to_owned());
+    assert_eq!(listed, expected);
+    for responder in &responders {
+        store
+            .close_work_request(route(), generation, responder)
+            .await?;
+    }
     let delivery = store
         .claim_local_notification(
             chapchoo_persistence::NotificationConnection::Hosted(&owner),

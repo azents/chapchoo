@@ -36,7 +36,9 @@ test.beforeEach(async ({ page }) => {
     if (json.operation === "work_approvals") {
       return taskResponse(
         route,
-        tasks.WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+        tasks.WorkSessionLiveApprovals.encode(
+          tasks.WorkSessionLiveApprovals.create(),
+        ).finish(),
       );
     }
     expect(json.operation).toBe("list");
@@ -1459,6 +1461,8 @@ test("opens a task report while the transcript is idle", async ({
         "End of report.",
     }) + "\n",
   );
+  let listFailed = false;
+  let instructionSettled = false;
   await page.route(taskRpc, async (route) => {
     const payload = route.request().postDataJSON() as {
       json: { operation: string; payload: number[] };
@@ -1467,9 +1471,15 @@ test("opens a task report while the transcript is idle", async ({
       case "work_approvals":
         return taskResponse(
           route,
-          tasks.WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+          tasks.WorkSessionLiveApprovals.encode(
+            tasks.WorkSessionLiveApprovals.create(),
+          ).finish(),
         );
       case "work_list":
+        if (!listFailed) {
+          listFailed = true;
+          return route.fulfill({ status: 503, body: "Fixture offline" });
+        }
         expect(
           tasks.AgentTaskRequest.decode(Uint8Array.from(payload.json.payload)),
         ).toMatchObject({ agentId: "agent", taskId: "cover-task" });
@@ -1490,12 +1500,48 @@ test("opens a task report while the transcript is idle", async ({
             coordination: [],
           }).finish(),
         );
-      case "work_history":
-        expect(
-          tasks.WorkSessionTimelineRequest.decode(
-            Uint8Array.from(payload.json.payload),
-          ).scope?.sessionId,
-        ).toBe(worker.sessionId);
+      case "work_history": {
+        const request = tasks.WorkSessionTimelineRequest.decode(
+          Uint8Array.from(payload.json.payload),
+        );
+        expect(request.scope?.sessionId).toBe(worker.sessionId);
+        if (instructionSettled && request.before == null) {
+          return taskResponse(
+            route,
+            tasks.WorkSessionTimeline.encode(
+              tasks.WorkSessionTimeline.fromPartial({
+                session: worker,
+                items: [
+                  {
+                    ordinal: 26n,
+                    kind: "ASSIGNMENT",
+                    instructionText: "Close the review.",
+                  },
+                ],
+                nextBefore: 3n,
+              }),
+            ).finish(),
+          );
+        }
+        if (instructionSettled) {
+          expect(request.before).toBe(3n);
+          return taskResponse(
+            route,
+            tasks.WorkSessionTimeline.encode(
+              tasks.WorkSessionTimeline.fromPartial({
+                items: [
+                  {
+                    ordinal: 2n,
+                    kind: "OWNER",
+                    instructionText: "Keep the headline.",
+                    instructionState: "UNCERTAIN",
+                    resendInstructionId: "cover-instruction",
+                  },
+                ],
+              }),
+            ).finish(),
+          );
+        }
         return taskResponse(
           route,
           tasks.WorkSessionTimeline.encode(
@@ -1511,6 +1557,7 @@ test("opens a task report while the transcript is idle", async ({
                   ordinal: 2n,
                   kind: "OWNER",
                   instructionText: "Keep the headline.",
+                  instructionState: "PENDING",
                 },
                 {
                   ordinal: 3n,
@@ -1527,6 +1574,7 @@ test("opens a task report while the transcript is idle", async ({
             }),
           ).finish(),
         );
+      }
       case "work_field": {
         const { ordinal, offset } = tasks.WorkSessionTimelineMore.decode(
           Uint8Array.from(payload.json.payload),
@@ -1619,6 +1667,10 @@ test("opens a task report while the transcript is idle", async ({
   await editor.fill("Keep typing");
   await page.getByRole("button", { name: /^Activity: / }).click();
   await page.getByRole("button", { name: "Revise cover" }).click();
+  await expect(
+    page.getByText("Could not load the work session."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
   const session = page.getByRole("button", { name: /Check the cover copy/ });
   await expect(session.locator("[class*=harnessMark]")).toHaveCSS(
     "width",
@@ -1665,6 +1717,14 @@ test("opens a task report while the transcript is idle", async ({
     page.getByRole("menuitem", { name: "Stop all work" }),
   ).toBeVisible();
   await page.keyboard.press("Escape");
+  instructionSettled = true;
+  await notifyChatChange(page);
+  await expect(
+    page.getByRole("button", { name: "Resend instruction" }),
+  ).toBeVisible();
+  await expect(page.locator('[data-author="OWNER"]')).toContainText(
+    "Outcome unconfirmed",
+  );
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(session).toBeVisible();
   await page.getByRole("button", { name: "Open the revised cover" }).click();

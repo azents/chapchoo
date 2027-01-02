@@ -39,7 +39,9 @@ export interface WorkSessionClient {
   setLimit(
     input: wire.WorkSessionOwnerLimit,
   ): Promise<wire.WorkSessionLimitStatus>;
-  approvals(input: wire.AgentRequest): Promise<wire.WorkSessionLiveApprovals>;
+  approvals(
+    input: wire.WorkSessionApprovalQuery,
+  ): Promise<wire.WorkSessionLiveApprovals>;
   answer(input: wire.WorkSessionOwnerAnswer): Promise<void>;
 }
 
@@ -109,7 +111,7 @@ function workSessionClient(transport: TaskTransport): WorkSessionClient {
       return wire.WorkSessionLiveApprovals.decode(
         await transport(
           "work_approvals",
-          wire.AgentRequest.encode(input).finish(),
+          wire.WorkSessionApprovalQuery.encode(input).finish(),
         ),
       );
     },

@@ -45,7 +45,9 @@ async function fixture(page: Page, stopped = false): Promise<string[]> {
           json: { operation: "work_approvals" },
         });
         value = Array.from(
-          WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+          WorkSessionLiveApprovals.encode(
+            WorkSessionLiveApprovals.create(),
+          ).finish(),
         );
         break;
       default:

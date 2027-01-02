@@ -122,11 +122,11 @@ macro_rules! allow_main_delegation {
 
 pub(super) mod executions;
 pub use executions::{
-    ReservedWorkSession, WorkCoordinationEvent, WorkInboxNotice, WorkInboxOutcome, WorkInstruction,
-    WorkInstructionDraft, WorkOwnerLiveRequest, WorkRecoveryDraft, WorkReport, WorkReportKind,
-    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionOverview,
-    WorkSessionRoute, WorkSessionTerminal, WorkTimelineField, WorkTimelineItem, WorkTimelinePage,
-    WorkTimelineRead,
+    ReservedWorkSession, WorkApprovalPage, WorkApprovalQuery, WorkCoordinationEvent,
+    WorkInboxNotice, WorkInboxOutcome, WorkInstruction, WorkInstructionDraft, WorkOwnerLiveRequest,
+    WorkRecoveryDraft, WorkReport, WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope,
+    WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionTerminal,
+    WorkTimelineField, WorkTimelineItem, WorkTimelinePage, WorkTimelineRead,
 };
 
 fn validate_assignment(

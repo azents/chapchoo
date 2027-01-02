@@ -26,7 +26,7 @@ service Agents {
   rpc StopWorkSession(WorkSessionOwnerStop) returns (google.protobuf.Empty);
   rpc GetWorkSessionLimit(AgentRequest) returns (WorkSessionLimitStatus);
   rpc SetWorkSessionLimit(WorkSessionOwnerLimit) returns (WorkSessionLimitStatus);
-  rpc WorkSessionApprovals(AgentRequest) returns (WorkSessionLiveApprovals);
+  rpc WorkSessionApprovals(WorkSessionApprovalQuery) returns (WorkSessionLiveApprovals);
   rpc AnswerWorkSession(WorkSessionOwnerAnswer) returns (google.protobuf.Empty);
   rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
   rpc TaskActivity(AgentTaskActivityRequest) returns (AgentTaskActivity);
@@ -176,8 +176,19 @@ message WorkSessionLimitStatus {
   uint32 limit = 1;
   bool is_default_limit = 2;
 }
+message WorkSessionApprovalCursor {
+  string generation = 1;
+  string responder = 2;
+}
+message WorkSessionApprovalQuery {
+  string agent_id = 1;
+  optional string session_id = 2;
+  optional string notification_id = 3;
+  WorkSessionApprovalCursor after = 4;
+}
 message WorkSessionLiveApprovals {
   repeated WorkSessionLiveApproval requests = 1;
+  WorkSessionApprovalCursor next_after = 2;
 }
 message WorkSessionLiveApproval {
   WorkSessionOwnerScope scope = 1;
@@ -789,7 +800,7 @@ service LocalAgents {
   rpc StopWorkSession(WorkSessionOwnerStop) returns (google.protobuf.Empty);
   rpc GetWorkSessionLimit(AgentRequest) returns (WorkSessionLimitStatus);
   rpc SetWorkSessionLimit(WorkSessionOwnerLimit) returns (WorkSessionLimitStatus);
-  rpc WorkSessionApprovals(AgentRequest) returns (WorkSessionLiveApprovals);
+  rpc WorkSessionApprovals(WorkSessionApprovalQuery) returns (WorkSessionLiveApprovals);
   rpc AnswerWorkSession(WorkSessionOwnerAnswer) returns (google.protobuf.Empty);
   rpc ReadTaskDocument(AgentTaskDocumentRequest) returns (AgentTaskDocumentChunk);
   rpc TaskActivity(AgentTaskActivityRequest) returns (AgentTaskActivity);

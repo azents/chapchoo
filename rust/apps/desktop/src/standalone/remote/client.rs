@@ -187,7 +187,7 @@ impl LocalAgents for Client {
 
     async fn work_session_approvals(
         &self,
-        request: Request<wire::AgentRequest>,
+        request: Request<wire::WorkSessionApprovalQuery>,
     ) -> Result<Response<wire::WorkSessionLiveApprovals>, Status> {
         chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
             .work_session_approvals(request)

@@ -2,8 +2,8 @@
 
 use super::*;
 use chapchoo_persistence::{
-    ConversationAnswer, OwnerAdmission, TaskOwnerScope, WorkCoordinationEvent,
-    WorkInstructionDraft, WorkOwnerLiveRequest, WorkRequestOwnerScope, WorkSessionOverview,
+    ConversationAnswer, OwnerAdmission, TaskOwnerScope, WorkApprovalPage, WorkApprovalQuery,
+    WorkCoordinationEvent, WorkInstructionDraft, WorkRequestOwnerScope, WorkSessionOverview,
     WorkTimelineField, WorkTimelinePage, WorkTimelineRead,
 };
 
@@ -128,11 +128,12 @@ impl ComputersService {
         &self,
         actor: OwnerAdmission<'_>,
         agent: &str,
+        query: WorkApprovalQuery<'_>,
         clock: AcceptanceTime,
-    ) -> Result<Vec<WorkOwnerLiveRequest>, ServiceError> {
+    ) -> Result<WorkApprovalPage, ServiceError> {
         Ok(self
             .store
-            .list_owner_work_requests(actor, agent, clock.now()?)
+            .list_owner_work_requests(actor, agent, query, clock.now()?)
             .await?)
     }
 

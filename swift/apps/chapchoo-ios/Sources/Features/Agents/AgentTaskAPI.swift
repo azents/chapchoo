@@ -145,7 +145,7 @@ extension ActiveClient {
   }
 
   func workSessionApprovals(
-    _ request: Chapchoo_Computers_AgentRequest
+    _ request: Chapchoo_Computers_WorkSessionApprovalQuery
   ) async throws -> Chapchoo_Computers_WorkSessionLiveApprovals {
     try await connection.call(credential) { rpc, headers in
       if self.isMac {

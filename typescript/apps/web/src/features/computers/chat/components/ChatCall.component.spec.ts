@@ -228,7 +228,9 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
             json: { operation: "work_approvals" },
           });
           value = Array.from(
-            WorkSessionLiveApprovals.encode({ requests: [] }).finish(),
+            WorkSessionLiveApprovals.encode(
+              WorkSessionLiveApprovals.create(),
+            ).finish(),
           );
           break;
         default:

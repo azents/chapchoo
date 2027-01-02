@@ -228,7 +228,10 @@ pub use recovery::WorkRecoveryDraft;
 mod requests;
 pub(in crate::conversations) mod stop;
 pub(super) mod timeline;
-pub use requests::{WorkOwnerLiveRequest, WorkRequestObservation, WorkRequestOwnerScope};
+pub use requests::{
+    WorkApprovalPage, WorkApprovalQuery, WorkOwnerLiveRequest, WorkRequestObservation,
+    WorkRequestOwnerScope,
+};
 pub use timeline::{WorkTimelineField, WorkTimelineItem, WorkTimelinePage, WorkTimelineRead};
 
 impl Store {

@@ -13,6 +13,11 @@ struct WorkSessionLinks: View {
 
   var body: some View {
     Group {
+      if let error = state.error {
+        ChapchooRetryNotice(message: error) {
+          Task { await state.refresh(active: active, task: task) }
+        }
+      }
       if !state.sessions.isEmpty {
         Text("Work Sessions").font(.headline)
         VStack(spacing: 0) {
@@ -82,11 +87,21 @@ struct WorkSessionLinks: View {
 private final class WorkSessionListState {
   private(set) var sessions: [Session] = []
   private(set) var coordination: [Chapchoo_Computers_WorkSessionCoordinationEvent] = []
+  private(set) var error: String?
+  private var refreshID = 0
 
   func refresh(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest) async {
-    if let result = try? await active.listWorkSessions(task), !Task.isCancelled {
+    refreshID += 1
+    let request = refreshID
+    do {
+      let result = try await active.listWorkSessions(task)
+      guard !Task.isCancelled, request == refreshID else { return }
       sessions = result.sessions
       coordination = result.coordination
+      error = nil
+    } catch {
+      guard !Task.isCancelled, request == refreshID else { return }
+      self.error = ClientModel.message(error)
     }
   }
 }
@@ -300,23 +315,38 @@ private final class WorkSessionState {
       let page = try await active.workSessionHistory(query)
       try Task.checkCancellation()
       var merged = Dictionary(uniqueKeysWithValues: items.map { ($0.ordinal, $0) })
-      for item in page.items {
-        expansions.removeValue(forKey: item.ordinal)
-        merged[item.ordinal] = item
+      var refreshed = Set<Int64>()
+      func merge(_ page: Chapchoo_Computers_WorkSessionTimeline) {
+        for item in page.items {
+          refreshed.insert(item.ordinal)
+          merged[item.ordinal] = item
+        }
       }
+      merge(page)
       if before == nil, let latest = items.last?.ordinal {
         var gap = page.hasNextBefore ? page.nextBefore : nil
         while let cursor = gap, cursor - 1 > latest {
           query.before = cursor
           let earlier = try await active.workSessionHistory(query)
           try Task.checkCancellation()
-          for item in earlier.items {
-            expansions.removeValue(forKey: item.ordinal)
-            merged[item.ordinal] = item
+          merge(earlier)
+          guard !earlier.hasNextBefore || earlier.nextBefore < cursor else {
+            throw ClientFailure.invalidResponse
           }
-          gap = earlier.hasNextBefore && earlier.nextBefore < cursor ? earlier.nextBefore : nil
+          gap = earlier.hasNextBefore ? earlier.nextBefore : nil
+        }
+        // Reload windows containing older instructions whose delivery can still change.
+        for item in items.reversed()
+        where !refreshed.contains(item.ordinal)
+          && ["PENDING", "POSSIBLE", "UNCERTAIN"].contains(item.instructionState)
+        {
+          query.before = item.ordinal + 1
+          let updated = try await active.workSessionHistory(query)
+          try Task.checkCancellation()
+          merge(updated)
         }
       }
+      for ordinal in refreshed { expansions.removeValue(forKey: ordinal) }
       if page.hasSession { current = page.session }
       items = merged.values.sorted { $0.ordinal < $1.ordinal }
       if !loaded || before != nil { nextBefore = page.hasNextBefore ? page.nextBefore : nil }
@@ -659,7 +689,8 @@ struct WorkSessionApprovals<Content: View>: View {
 
   private func refresh() async {
     do {
-      try await state.refresh(active: active, agentID: agentID, sessionID: sessionID)
+      try await state.refresh(
+        active: active, agentID: agentID, sessionID: sessionID, notificationID: notificationID)
       if let notificationID, let resolved = try state.openNotification(notificationID) {
         notificationResolved?(resolved)
       }
@@ -681,13 +712,32 @@ private final class WorkSessionApprovalState {
   private(set) var busy = false
   private(set) var failure: String?
 
-  func refresh(active: ActiveClient, agentID: String, sessionID: String?) async throws {
-    var input = Chapchoo_Computers_AgentRequest()
+  func refresh(
+    active: ActiveClient, agentID: String, sessionID: String?, notificationID: String? = nil
+  ) async throws {
+    var input = Chapchoo_Computers_WorkSessionApprovalQuery()
     input.agentID = agentID
-    let result = try await active.workSessionApprovals(input)
-    try Task.checkCancellation()
+    if let sessionID { input.sessionID = sessionID }
+    var pending: [Chapchoo_Computers_WorkSessionLiveApproval] = []
+    while true {
+      let page = try await active.workSessionApprovals(input)
+      try Task.checkCancellation()
+      pending.append(contentsOf: page.requests)
+      guard page.hasNextAfter else { break }
+      guard !input.hasAfter || input.after != page.nextAfter else {
+        throw ClientFailure.invalidResponse
+      }
+      input.after = page.nextAfter
+    }
+    if let notificationID, !pending.contains(where: { $0.notificationID == notificationID }) {
+      input.clearAfter()
+      input.notificationID = notificationID
+      let exact = try await active.workSessionApprovals(input)
+      try Task.checkCancellation()
+      pending.append(contentsOf: exact.requests)
+    }
     var unavailable: Set<String> = []
-    requests = result.requests.compactMap { request in
+    requests = pending.compactMap { request in
       guard sessionID == nil || request.scope.sessionID == sessionID else { return nil }
       guard
         let content = try? decodeLiveQuestion(request.kind, bytes: request.question, session: nil)

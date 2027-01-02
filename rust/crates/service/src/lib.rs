@@ -155,7 +155,7 @@ pub use chapchoo_persistence::{
 };
 pub use chapchoo_persistence::{TaskReview, TaskReviewDecision};
 pub use chapchoo_persistence::{
-    WorkCoordinationEvent, WorkInboxNotice, WorkInboxOutcome, WorkInstruction,
+    WorkApprovalQuery, WorkCoordinationEvent, WorkInboxNotice, WorkInboxOutcome, WorkInstruction,
     WorkInstructionDraft, WorkOwnerLiveRequest, WorkRecoveryDraft, WorkReport, WorkReportKind,
     WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionOverview,
     WorkSessionRoute, WorkSessionTerminal, WorkTimelineRead,

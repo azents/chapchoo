@@ -471,6 +471,8 @@ pub mod computers {
         WorkSessionOwnerStop,
         WorkSessionOwnerLimit,
         WorkSessionLimitStatus,
+        WorkSessionApprovalCursor,
+        WorkSessionApprovalQuery,
         WorkSessionLiveApprovals,
         WorkSessionLiveApproval,
         WorkSessionOwnerAnswer,

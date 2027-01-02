@@ -78,9 +78,15 @@ export function useWorkSessionView({
         const byOrdinal = new Map(
           previous?.map((item) => [item.ordinal, item]),
         );
-        response.items.forEach((item) => byOrdinal.set(item.ordinal, item));
+        const refreshed = new Set<bigint>();
+        function merge(page: typeof response) {
+          for (const item of page.items) {
+            byOrdinal.set(item.ordinal, item);
+            refreshed.add(item.ordinal);
+          }
+        }
+        merge(response);
         let gap = response.nextBefore;
-        // Bridge to the contiguous range already displayed after reconnect or resume.
         while (
           active.current &&
           latest != null &&
@@ -88,11 +94,31 @@ export function useWorkSessionView({
           gap > latest + 1n
         ) {
           const page = await client.history({ scope, before: gap, limit: 24 });
-          page.items.forEach((item) => byOrdinal.set(item.ordinal, item));
+          merge(page);
           if (page.nextBefore != null && page.nextBefore >= gap) {
             throw new Error("Work session timeline cursor did not advance");
           }
           gap = page.nextBefore;
+        }
+        if (cursor == null && previous) {
+          // Reload windows containing older instructions whose delivery can still change.
+          for (const item of [...previous].reverse()) {
+            if (!active.current) return;
+            if (
+              !refreshed.has(item.ordinal) &&
+              (item.instructionState === "PENDING" ||
+                item.instructionState === "POSSIBLE" ||
+                item.instructionState === "UNCERTAIN")
+            ) {
+              merge(
+                await client.history({
+                  scope,
+                  before: item.ordinal + 1n,
+                  limit: 24,
+                }),
+              );
+            }
+          }
         }
         if (!active.current) return;
         if (response.session) setCurrent(response.session);

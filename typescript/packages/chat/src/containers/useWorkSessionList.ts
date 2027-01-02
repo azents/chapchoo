@@ -28,6 +28,8 @@ export function useWorkSessionList({
 }: Props) {
   const [result, setResult] = useState<WorkSessionResult>();
   const [revision, setRevision] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const reload = () => setRevision((value) => value + 1);
   const changes = useChanges();
   const copy = workSessionCopy(locale);
   useEffect(() => {
@@ -40,12 +42,16 @@ export function useWorkSessionList({
     void client
       .list({ agentId, taskId })
       .then((result) => {
-        if (current) setResult(result);
+        if (!current) return;
+        setResult(result);
+        setFailed(false);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (current) setFailed(true);
+      });
     return () => {
       current = false;
     };
   }, [agentId, client, revision, taskId]);
-  return { result, copy, locale, openSession, basePath };
+  return { result, copy, locale, openSession, basePath, failed, reload };
 }

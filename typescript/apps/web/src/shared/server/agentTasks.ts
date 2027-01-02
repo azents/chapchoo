@@ -151,7 +151,7 @@ export const agentTasksRouter = router({
             case "work_approvals": {
               const response = await call(
                 agents.workSessionApprovals.bind(agents),
-                Wire.AgentRequest.decode(bytes),
+                Wire.WorkSessionApprovalQuery.decode(bytes),
                 token,
               );
               return Array.from(

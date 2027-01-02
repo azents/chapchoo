@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { WorkSessionLiveApproval } from "@chapchoo/rpc-client/wire/computers";
+import type {
+  WorkSessionApprovalCursor,
+  WorkSessionLiveApproval,
+} from "@chapchoo/rpc-client/wire/computers";
 import { encodeAnswer } from "@chapchoo/web-core/conversation";
 import { decodeQuestion } from "@chapchoo/web-core/conversation-decode";
 import {
@@ -60,9 +63,35 @@ export function useWorkSessionApprovals({
     const refresh = async () => {
       const epoch = ++latest;
       try {
-        const result = await client.approvals({ agentId });
-        if (!active || epoch !== latest) return;
-        setRequests(result.requests);
+        const pending: WorkSessionLiveApproval[] = [];
+        let after: WorkSessionApprovalCursor | undefined;
+        do {
+          const result = await client.approvals({ agentId, sessionId, after });
+          if (!active || epoch !== latest) return;
+          pending.push(...result.requests);
+          if (
+            result.nextAfter &&
+            result.nextAfter.generation === after?.generation &&
+            result.nextAfter.responder === after.responder
+          ) {
+            throw new Error("Approval cursor did not advance");
+          }
+          after = result.nextAfter;
+        } while (after);
+        if (
+          notificationId &&
+          !pending.some((request) => request.notificationId === notificationId)
+        ) {
+          const exact = await client.approvals({
+            agentId,
+            sessionId,
+            notificationId,
+            after,
+          });
+          if (!active || epoch !== latest) return;
+          pending.push(...exact.requests);
+        }
+        setRequests(pending);
         setCheckedNotification(notificationId);
         setLoadFailed(false);
       } catch {
@@ -80,7 +109,7 @@ export function useWorkSessionApprovals({
       retry.current = () => undefined;
       unsubscribe?.();
     };
-  }, [agentId, changes, client, notificationId]);
+  }, [agentId, changes, client, notificationId, sessionId]);
   useEffect(() => {
     if (
       notification &&

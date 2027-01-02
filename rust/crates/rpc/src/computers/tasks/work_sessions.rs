@@ -256,23 +256,43 @@ impl TaskClient<'_> {
 
     pub async fn work_session_approvals(
         &self,
-        request: Request<wire::AgentRequest>,
+        request: Request<wire::WorkSessionApprovalQuery>,
     ) -> Result<Response<wire::WorkSessionLiveApprovals>, Status> {
         use chapchoo_protocol::conversations::RequestKind;
         use chapchoo_service::ConversationRequestKind as Kind;
-        let id = request.into_inner().agent_id;
-        let requests = self
+        let query = request.into_inner();
+        let filter = chapchoo_service::WorkApprovalQuery {
+            session_id: query.session_id.as_deref(),
+            notification_id: query.notification_id.as_deref(),
+            after: query
+                .after
+                .as_ref()
+                .map(|cursor| (cursor.generation.as_str(), cursor.responder.as_str())),
+        };
+        let page = self
             .service
-            .owner_work_requests(self.actor, &id, AcceptanceTime::System)
+            .owner_work_requests(self.actor, &query.agent_id, filter, AcceptanceTime::System)
             .await
             .map_err(status)?;
+        let next_after = if page.has_more {
+            page.requests
+                .last()
+                .map(|item| wire::WorkSessionApprovalCursor {
+                    generation: item.generation.clone(),
+                    responder: item.responder.clone(),
+                })
+        } else {
+            None
+        };
         Ok(Response::new(wire::WorkSessionLiveApprovals {
-            requests: requests
+            next_after,
+            requests: page
+                .requests
                 .into_iter()
                 .map(|item| wire::WorkSessionLiveApproval {
                     scope: Some(wire::WorkSessionOwnerScope {
                         task: Some(wire::AgentTaskRequest {
-                            agent_id: id.clone(),
+                            agent_id: query.agent_id.clone(),
                             task_id: item.task_id,
                         }),
                         session_id: item.session_id,

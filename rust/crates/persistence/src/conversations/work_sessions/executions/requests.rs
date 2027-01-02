@@ -341,14 +341,43 @@ impl fmt::Debug for WorkOwnerLiveRequest {
     }
 }
 
+#[derive(Default)]
+pub struct WorkApprovalQuery<'a> {
+    pub session_id: Option<&'a str>,
+    pub notification_id: Option<&'a str>,
+    pub after: Option<(&'a str, &'a str)>,
+}
+
+impl fmt::Debug for WorkApprovalQuery<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("WorkApprovalQuery([REDACTED])")
+    }
+}
+
+#[derive(Debug)]
+pub struct WorkApprovalPage {
+    pub requests: Vec<WorkOwnerLiveRequest>,
+    pub has_more: bool,
+}
+
 impl Store {
     pub async fn list_owner_work_requests<'a>(
         &self,
         actor: impl Into<OwnerAdmission<'a>>,
         agent_id: &str,
+        filter: WorkApprovalQuery<'_>,
         now: i64,
-    ) -> Result<Vec<WorkOwnerLiveRequest>, StoreError> {
+    ) -> Result<WorkApprovalPage, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        let session = filter
+            .session_id
+            .map(|id| EntityId::from_dto(EntityKind::WorkSession, id))
+            .transpose()?;
+        let after_generation = filter
+            .after
+            .map(|(id, _)| EntityId::from_dto(EntityKind::WorkSessionExecution, id))
+            .transpose()?;
+        let after_responder = filter.after.map(|(_, responder)| responder);
         let authority = AgentTaskAuthority::Owner {
             actor: actor.into(),
             now,
@@ -364,18 +393,34 @@ impl Store {
                  JOIN work_session_assignments a ON a.id=s.assignment_id
                  WHERE a.agent_id=? AND e.state='RUNNING' AND e.stop_requested_at IS NULL AND e.lease_until>?
                     AND NOT r.closed AND r.answer IS NULL AND (r.deadline_at IS NULL OR r.deadline_at>?)
-                 ORDER BY a.arrival,r.ordinal,r.responder_token LIMIT 16",
+                    AND (? IS NULL OR e.session_id=?)
+                    AND (? IS NULL OR r.notification_id=?)
+                    AND (? IS NULL OR e.id>? OR (e.id=? AND r.responder_token>?))
+                 ORDER BY e.id,r.responder_token LIMIT 17",
             ))
             .bind::<IdentitySql, _>(agent)
             .bind::<BigInt, _>(db_now)
             .bind::<BigInt, _>(db_now)
+            .bind::<Nullable<IdentitySql>, _>(session)
+            .bind::<Nullable<IdentitySql>, _>(session)
+            .bind::<Nullable<Text>, _>(filter.notification_id)
+            .bind::<Nullable<Text>, _>(filter.notification_id)
+            .bind::<Nullable<IdentitySql>, _>(after_generation)
+            .bind::<Nullable<IdentitySql>, _>(after_generation)
+            .bind::<Nullable<IdentitySql>, _>(after_generation)
+            .bind::<Nullable<Text>, _>(after_responder)
             .load::<OwnerRequestRow>(connection)
             .await?;
             let mut size = 0;
             let mut requests = Vec::new();
+            let mut has_more = false;
             for row in rows {
                 size += row.title.len() + row.question.len() + row.responder_token.len() + 256;
-                if size > 56 * 1024 {
+                if requests.len() == 16 || size > 56 * 1024 {
+                    if requests.is_empty() {
+                        return Err(StoreError::Integrity);
+                    }
+                    has_more = true;
                     break;
                 }
                 requests.push(WorkOwnerLiveRequest {
@@ -394,7 +439,7 @@ impl Store {
                     notification_id: row.notification_id,
                 });
             }
-            Ok(requests)
+            Ok(WorkApprovalPage { requests, has_more })
         })
     }
 }
