@@ -8,7 +8,11 @@ use chapchoo_persistence::{
     WorkSessionTerminal, WorkTimelineRead,
 };
 
-async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
+async fn exercise_sessions(
+    store: &Store,
+    fixture: &Fixture,
+    postgres_url: Option<&str>,
+) -> Result<(), TestError> {
     let owner = fixture.owner.digest();
     let stranger = fixture.other.digest();
     let key = fixture.connector.digest();
@@ -183,6 +187,9 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         agent_id: agent,
         main_conversation_id: &main.conversation_id,
     };
+    if let Some(url) = postgres_url {
+        assert_catalog_lock_order(store, route(), url).await?;
+    }
     let (first, other) = tokio::try_join!(
         store.reserve_work_session(route()),
         store.reserve_work_session(route())
@@ -963,7 +970,7 @@ fn sqlite_work_session_authority() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     let fixture = runtime.block_on(fixture(&store))?;
-    runtime.block_on(exercise_sessions(&store, &fixture))?;
+    runtime.block_on(exercise_sessions(&store, &fixture, None))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
     assert_eq!(late.state, "STOPPED");
@@ -997,7 +1004,7 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
         let fixture = runtime.block_on(fixture(&store))?;
-        runtime.block_on(exercise_sessions(&store, &fixture))?;
+        runtime.block_on(exercise_sessions(&store, &fixture, Some(&url)))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
         assert_eq!(late.state, "STOPPED");
@@ -1010,4 +1017,61 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
     })();
     control.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))?;
     result
+}
+
+async fn assert_catalog_lock_order(
+    store: &Store,
+    route: WorkSessionRoute<'_>,
+    url: &str,
+) -> Result<(), TestError> {
+    use diesel_async::{AsyncConnection, SimpleAsyncConnection};
+    use std::time::Duration;
+
+    let mut blocker = AsyncPgConnection::establish(url).await?;
+    let mut observer = AsyncPgConnection::establish(url).await?;
+    let pid: BackendPid = diesel_async::RunQueryDsl::get_result(
+        diesel::sql_query("SELECT pg_backend_pid() AS pid"),
+        &mut blocker,
+    )
+    .await?;
+    blocker
+        .batch_execute(
+            "BEGIN; SELECT t.id FROM teams t JOIN agents a ON a.team_id=t.id
+             WHERE a.handle='chat-fixture' FOR NO KEY UPDATE OF t",
+        )
+        .await?;
+    let (catalog, order) = tokio::join!(store.work_sessions_available(route), async {
+        let queued = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let wait: LockWait = diesel_async::RunQueryDsl::get_result(
+                    diesel::sql_query(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                         WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked",
+                    )
+                    .bind::<diesel::sql_types::Integer, _>(pid.pid),
+                    &mut observer,
+                )
+                .await?;
+                if wait.blocked {
+                    return Ok::<(), TestError>(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let computer = blocker
+            .batch_execute(
+                "SELECT c.id FROM computers c JOIN agents a ON a.computer_id=c.id
+                 WHERE a.handle='chat-fixture' FOR NO KEY UPDATE OF c NOWAIT",
+            )
+            .await;
+        let release = blocker.batch_execute("ROLLBACK").await;
+        queued??;
+        computer?;
+        release?;
+        Ok::<(), TestError>(())
+    });
+    order?;
+    assert!(catalog?);
+    Ok(())
 }

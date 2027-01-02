@@ -162,10 +162,7 @@ impl Store {
     ) -> Result<bool, StoreError> {
         let agent = EntityId::from_dto(EntityKind::Agent, route.agent_id)?;
         operation!(self, |connection, dialect| {
-            let connector = super::authority::connector!(connection, dialect, route.source);
-            if !connector.work_sessions {
-                return Ok(false);
-            }
+            // Take the team lock before the connector lock, as other conversation operations do.
             check_main_source!(
                 self,
                 connection,
@@ -174,7 +171,8 @@ impl Store {
                 route.main_conversation_id,
                 agent
             );
-            Ok(true)
+            let connector = super::authority::connector!(connection, dialect, route.source);
+            Ok(connector.work_sessions)
         })
     }
 
