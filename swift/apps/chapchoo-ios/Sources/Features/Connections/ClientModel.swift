@@ -1,5 +1,6 @@
 import Foundation
 import GRPCCore
+import OSLog
 import Observation
 import UserNotifications
 
@@ -93,7 +94,7 @@ final class ClientModel {
   }
 
   struct ConnectionAttempt {
-    var retryDelay = 1
+    var retryDelay: Int? = 1
     let server: SavedServer
     let account: ConnectedAccount?
   }
@@ -125,9 +126,22 @@ final class ClientModel {
     ((SessionScope) -> Chapchoo_Conversations_NotificationRegistration?)?
   private var operation: Task<Void, Never>?
   private var operationID = UUID()
+  private var macRetryActive = false
+  private var macRetry: Task<Void, Never>?
+  private let connectMac: @Sendable (ServerAddress, MacAccess, String) async throws -> MacLogin
+  private let retryWait: @Sendable (Duration) async throws -> Void
+  private static let logger = Logger(subsystem: "com.chapchoo.ios", category: "MacConnection")
 
-  init(storage: RegistryStorage = RegistryStorage(), keychain: SessionKeychain = SessionKeychain())
-  {
+  init(
+    storage: RegistryStorage = RegistryStorage(), keychain: SessionKeychain = SessionKeychain(),
+    connectMac: @escaping @Sendable (ServerAddress, MacAccess, String) async throws -> MacLogin =
+      VerifiedConnection.connectMac,
+    retryWait: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0)
+    }
+  ) {
+    self.connectMac = connectMac
+    self.retryWait = retryWait
     self.storage = storage
     self.keychain = keychain
   }
@@ -214,10 +228,10 @@ final class ClientModel {
     guard let access = try (credential ?? keychain.load(scope))?.mac,
       access.registration == scope.destination.mac
     else {
-      throw PairingFailure.offline
+      throw PairingFailure.missingAccess
     }
     let origin = try ServerAddress(scope.destination.clientOrigin.absoluteString, originOnly: true)
-    let login = try await VerifiedConnection.connectMac(origin: origin, access: access, name: name)
+    let login = try await connectMac(origin, access, name)
     guard login.server.destination == scope.destination, login.account.id == scope.accountID else {
       await login.connection.close()
       throw ClientFailure.serverChanged
@@ -254,27 +268,40 @@ final class ClientModel {
     connect(ConnectionAttempt(server: server, account: addAccount ? nil : selected))
   }
 
-  func retrySavedMac(_ attempt: ConnectionAttempt) async {
-    guard attempt.server.isMac, let account = attempt.account else { return }
-    do {
-      try await Task.sleep(for: .seconds(attempt.retryDelay))
-      try Task.checkCancellation()
-    } catch { return }
-    guard case .unavailable(let current?, _) = screen, current.server == attempt.server,
-      current.account == account
-    else { return }
-    var next = attempt
-    next.retryDelay = min(30, attempt.retryDelay * 2)
-    connect(next)
+  func setMacRetryActive(_ active: Bool) {
+    guard active != macRetryActive else { return }
+    macRetryActive = active
+    scheduleMacRetry()
   }
 
-  func connect(_ attempt: ConnectionAttempt) {
+  // A fast failure can replace the loading screen before SwiftUI renders it.
+  // Each failure schedules its own retry, even if the same view stays mounted.
+  private func scheduleMacRetry() {
+    macRetry?.cancel()
+    macRetry = nil
+    guard macRetryActive, case .unavailable(let attempt?, _) = screen,
+      attempt.server.isMac, attempt.account != nil, let delay = attempt.retryDelay
+    else { return }
+    macRetry = Task { [weak self, retryWait] in
+      do { try await retryWait(.seconds(delay)) } catch { return }
+      guard !Task.isCancelled, let self else { return }
+      var next = attempt
+      next.retryDelay = min(30, delay * 2)
+      self.connect(next)
+    }
+  }
+
+  func retry(_ attempt: ConnectionAttempt) {
+    connect(ConnectionAttempt(server: attempt.server, account: attempt.account))
+  }
+
+  private func connect(_ attempt: ConnectionAttempt) {
     let server = attempt.server
     navigate(to: .loading(attempt))
     run { [self] in
       do {
         if server.isMac {
-          guard let account = attempt.account else { throw PairingFailure.offline }
+          guard let account = attempt.account else { throw PairingFailure.missingAccess }
           let scope = SessionScope(destination: server.destination, accountID: account.id)
           let login = try await openMac(scope, name: server.name)
           try Task.checkCancellation()
@@ -304,8 +331,6 @@ final class ClientModel {
         }
         try await restore(
           verified.connection, scope: scope, account: desiredAccount, credential: credential)
-      } catch is CancellationError {
-        throw CancellationError()
       } catch PairingFailure.removed {
         try Task.checkCancellation()
         macRemoved(server)
@@ -314,7 +339,21 @@ final class ClientModel {
         screen = .changed(server)
       } catch {
         try Task.checkCancellation()
-        screen = .unavailable(attempt, Self.message(server.isMac ? PairingFailure.offline : error))
+        guard server.isMac else {
+          if error is CancellationError { throw error }
+          screen = .unavailable(attempt, Self.message(error))
+          return
+        }
+        var failed = attempt
+        if let failure = error as? PairingFailure,
+          failure == .missingAccess || failure == .damagedKey
+        {
+          failed.retryDelay = nil
+        }
+        let reason = (error as? PairingFailure)?.rawValue ?? String(describing: type(of: error))
+        Self.logger.error("Saved Mac connection failed (\(reason, privacy: .public))")
+        screen = .unavailable(failed, Self.message(error))
+        scheduleMacRetry()
       }
     }
   }
@@ -777,6 +816,8 @@ final class ClientModel {
   }
 
   private func navigate(to next: Screen) {
+    macRetry?.cancel()
+    macRetry = nil
     operation?.cancel()
     operationID = UUID()
     isWorking = false

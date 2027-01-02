@@ -41,6 +41,25 @@ extension NWConnection {
 }
 
 enum RelayCarrier {
+  // A Mac can still be publishing its lane. Retry only this read within
+  // RelayPipe's setup deadline, including when one lookup times out.
+  static func locate(_ request: () async throws -> Chapchoo_Relay_Ticket) async throws
+    -> Chapchoo_Relay_Ticket
+  {
+    var delay = 100
+    while true {
+      try Task.checkCancellation()
+      do {
+        return try await request()
+      } catch let error as RPCError
+        where error.code == .unavailable || error.code == .deadlineExceeded
+      {
+        try await Task.sleep(for: .milliseconds(delay))
+        delay = min(2_000, delay * 2)
+      }
+    }
+  }
+
   static func forward(peer: NWConnection, origin: ServerAddress, installation: Data, lane: Data)
     async throws
   {
@@ -55,20 +74,8 @@ enum RelayCarrier {
     route.id = Data.relayHash(Data("chapchoo.relay.route.v1\0".utf8), installation, lane)
     var metadata: Metadata = ["x-chapchoo-route": .string(route.id.relayText)]
     let placement = Chapchoo_Relay_Placement.Client(wrapping: rpc)
-    // Approval may arrive before the Mac has published its new waiting lane.
-    // Only retry the read. RelayPipe owns the 20-second setup deadline.
-    let ticket: Chapchoo_Relay_Ticket
-    var delay = 100
-    while true {
-      try Task.checkCancellation()
-      do {
-        ticket = try await placement.locate(
-          route, metadata: metadata, options: VerifiedConnection.deadline)
-        break
-      } catch let error as RPCError where error.code == .unavailable {
-        try await Task.sleep(for: .milliseconds(delay))
-        delay = min(2_000, delay * 2)
-      }
+    let ticket = try await locate {
+      try await placement.locate(route, metadata: metadata, options: VerifiedConnection.deadline)
     }
     guard ticket.binding.count == 32 else { throw ClientFailure.invalidResponse }
     var admission = Chapchoo_Relay_Admission()

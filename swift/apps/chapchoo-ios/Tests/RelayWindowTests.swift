@@ -59,3 +59,27 @@ func handoffRejectsChangedKeyOrImpossibleOffset() async throws {
     }
   }
 }
+
+@Test func relayLookupRecoversFromADeadlineAndStopsOnDenial() async throws {
+  var calls = 0
+  let ticket = try await RelayCarrier.locate {
+    calls += 1
+    if calls == 1 { throw RPCError(code: .deadlineExceeded, message: "Lookup timeout") }
+    var result = Chapchoo_Relay_Ticket()
+    result.binding = Data(repeating: 7, count: 32)
+    return result
+  }
+  #expect(calls == 2)
+  #expect(ticket.binding.count == 32)
+  do {
+    _ = try await RelayCarrier.locate {
+      calls += 1
+      if calls > 3 { return ticket }
+      throw RPCError(code: .permissionDenied, message: "Denied")
+    }
+    Issue.record("A rejected relay lookup was retried.")
+  } catch let error as RPCError {
+    #expect(error.code == .permissionDenied)
+  }
+  #expect(calls == 3)
+}

@@ -20,12 +20,16 @@ struct PairingComparison: Sendable {
   let digits: String
 }
 
-enum PairingFailure: LocalizedError {
+enum PairingFailure: String, LocalizedError {
   case invalidCode
   case expired
   case denied
   case removed
-  case offline
+  case missingAccess
+  case damagedKey
+  case relay
+  case timedOut
+  case verification
 
   var errorDescription: String? {
     switch self {
@@ -35,9 +39,18 @@ enum PairingFailure: LocalizedError {
       String(localized: "This invitation expired. Create a new invitation on your Mac.")
     case .denied: String(localized: "Pairing was not approved. Try again with a new invitation.")
     case .removed: String(localized: "Access was removed on this Mac. Pair again to reconnect.")
-    case .offline:
+    case .missingAccess:
       String(
-        localized: "Cannot reach this Mac. Check that Chapchoo is open and remote access is on.")
+        localized: "The saved pairing for this Mac is missing or invalid. Pair this Mac again.")
+    case .damagedKey:
+      String(
+        localized: "The pairing key is damaged. Remove this Mac from Servers before pairing again.")
+    case .relay:
+      String(localized: "Could not establish a secure connection to the Mac through the relay.")
+    case .timedOut:
+      String(localized: "The connection to the Mac timed out. Try again.")
+    case .verification:
+      String(localized: "Could not verify the pairing with this Mac. Try again.")
     }
   }
 }
@@ -172,7 +185,12 @@ extension VerifiedConnection {
     -> MacLogin
   {
     let expected = access.registration
-    let key = try P256.Signing.PrivateKey(rawRepresentation: access.device)
+    let key: P256.Signing.PrivateKey
+    do {
+      key = try P256.Signing.PrivateKey(rawRepresentation: access.device)
+    } catch {
+      throw PairingFailure.damagedKey
+    }
     let (transport, pipe, binding) = try await RelayPipe.open(
       origin: origin,
       installation: expected.installation, lane: expected.lane)
@@ -207,6 +225,12 @@ extension VerifiedConnection {
         credential: SessionCredential(mac: access), connection: connection)
     } catch {
       await connection.close()
+      try Task.checkCancellation()
+      if let rpc = error as? RPCError {
+        if rpc.code == .deadlineExceeded { throw PairingFailure.timedOut }
+        throw PairingFailure.verification
+      }
+      if error is RelayBinding.Failure { throw PairingFailure.verification }
       throw error
     }
   }
