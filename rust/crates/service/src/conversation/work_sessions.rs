@@ -3,9 +3,9 @@
 use super::*;
 use chapchoo_domain::NativeConversationId;
 use chapchoo_persistence::{
-    CapturedEventPair, ConversationAnswer, ConversationRecordKind, ReservedWorkSession,
-    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionRoute,
-    WorkSessionTerminal,
+    CapturedEventPair, ConversationAnswer, ConversationRecordField, ConversationRecordKind,
+    ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission,
+    WorkSessionRoute, WorkSessionTerminal,
 };
 use serde::Deserialize;
 
@@ -358,33 +358,78 @@ fn work_session_display(
     if !display {
         return Ok(Vec::new());
     }
-    let normalized = normalize_captured_event(snapshot, position, native, raw)?;
+    let mut records = normalize_captured_event(snapshot, position, native, raw)?.records;
     let text_plan = frame.params.item.is_some_and(|item| item.kind == "plan");
-    Ok(normalized
-        .records
-        .into_iter()
-        .map(|mut record| {
-            if text_plan && record.kind == ConversationRecordKind::Notice {
-                record.kind = ConversationRecordKind::Plan;
-            }
-            record
-        })
-        .filter(|record| {
-            matches!(
-                record.kind,
-                ConversationRecordKind::Assistant
-                    | ConversationRecordKind::Tool
-                    | ConversationRecordKind::Plan
-                    | ConversationRecordKind::Notice
-            )
-        })
-        .collect())
+    for record in &mut records {
+        if text_plan && record.kind == ConversationRecordKind::Notice {
+            record.kind = ConversationRecordKind::Plan;
+        }
+        if record.kind == ConversationRecordKind::Assistant {
+            let status = if frame.method == "item/agentMessage/delta" {
+                "in_progress"
+            } else {
+                "completed"
+            };
+            record.fields.push(super::normalize::replace(
+                ConversationRecordField::Status,
+                &status,
+            )?);
+        }
+    }
+    records.retain(|record| {
+        matches!(
+            record.kind,
+            ConversationRecordKind::Assistant
+                | ConversationRecordKind::Tool
+                | ConversationRecordKind::Plan
+                | ConversationRecordKind::Notice
+        )
+    });
+    Ok(records)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use chapchoo_domain::EventOccurrenceId;
+    use chapchoo_persistence::ConversationFieldChange;
+
+    #[test]
+    fn work_transcript_marks_assistant_messages_as_live_until_completion()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let snapshot = SnapshotId::parse("work-capture".into())?;
+        let thread = NativeConversationId::parse("work-thread".into())?;
+        let position = SourcePosition::new(1, EventOccurrenceId::parse("event".into())?)?;
+        for (method, status, fields) in [
+            (
+                "item/agentMessage/delta",
+                "in_progress",
+                serde_json::json!({"itemId":"item","delta":"Partial"}),
+            ),
+            (
+                "item/completed",
+                "completed",
+                serde_json::json!({"item":{"id":"item","type":"agentMessage","text":"Final"}}),
+            ),
+        ] {
+            let mut params = fields;
+            params["threadId"] = serde_json::json!("work-thread");
+            params["turnId"] = serde_json::json!("turn");
+            let raw = serde_json::to_vec(&serde_json::json!({"method":method,"params":params}))?;
+            let records = work_session_display(&snapshot, &thread, &position, &raw)?;
+            assert_eq!(records[0].kind, ConversationRecordKind::Assistant);
+            let field = records[0]
+                .fields
+                .iter()
+                .find(|field| field.field == ConversationRecordField::Status)
+                .ok_or("Missing work transcript status")?;
+            let ConversationFieldChange::Replace(ref body) = field.change else {
+                return Err("Work transcript status must replace the prior value".into());
+            };
+            assert_eq!(serde_json::from_slice::<String>(body)?, status);
+        }
+        Ok(())
+    }
 
     #[test]
     fn work_transcripts_keep_command_results_and_exclude_coordination_payloads()

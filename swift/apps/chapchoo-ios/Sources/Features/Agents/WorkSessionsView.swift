@@ -113,6 +113,7 @@ private final class WorkSessionListState {
   private(set) var paging = false
   private(set) var error: String?
   private var refreshID = 0
+  private var refreshing = false
   private var pendingRefresh = false
   private var failedPage: Section?
 
@@ -139,8 +140,13 @@ private final class WorkSessionListState {
       input.coordinationBefore = nextCoordination
     case nil: break
     }
+    if more != nil && refreshing { pendingRefresh = true }
     paging = more != nil
+    refreshing = more == nil
+    refreshID += 1
+    let request = refreshID
     defer {
+      if request == refreshID { refreshing = false }
       if more != nil {
         paging = false
         if pendingRefresh {
@@ -149,8 +155,6 @@ private final class WorkSessionListState {
         }
       }
     }
-    refreshID += 1
-    let request = refreshID
     do {
       let result = try await active.listWorkSessions(input)
       guard !Task.isCancelled, request == refreshID else { return }
@@ -434,6 +438,7 @@ private final class WorkSessionState {
       try Task.checkCancellation()
       var merged = Dictionary(uniqueKeysWithValues: items.map { ($0.ordinal, $0) })
       var refreshed = Set<Int64>()
+      var olderWindowFailure: String?
       func merge(_ page: Chapchoo_Computers_WorkSessionTimeline) {
         for item in page.items {
           refreshed.insert(item.ordinal)
@@ -453,24 +458,33 @@ private final class WorkSessionState {
           }
           gap = earlier.hasNextBefore ? earlier.nextBefore : nil
         }
-        // The current turn's plan is updated in place, as are pending instructions.
-        let latestPlan = items.last { $0.kind == "PLAN" }?.ordinal
+        let latestPlan = items.last { item in
+          item.kind == "PLAN" && item.fields.contains { $0.name == "TOOL_OUTPUT" }
+        }?.ordinal
         for item in items.reversed()
         where !refreshed.contains(item.ordinal)
-          && (item.ordinal == latestPlan
-            || ["PENDING", "POSSIBLE", "UNCERTAIN"].contains(item.instructionState))
+          && (item.ordinal == latestPlan || recordCanChange(item))
         {
           query.before = item.ordinal + 1
-          let updated = try await active.workSessionHistory(query)
-          try Task.checkCancellation()
-          merge(updated)
+          do {
+            let updated = try await active.workSessionHistory(query)
+            try Task.checkCancellation()
+            merge(updated)
+          } catch is CancellationError {
+            return
+          } catch {
+            // Keep the latest page and the older record's last complete body.
+            guard !Task.isCancelled else { return }
+            olderWindowFailure = ClientModel.message(error)
+            break
+          }
         }
       }
       if page.hasSession { current = page.session }
       items = merged.values.sorted { $0.ordinal < $1.ordinal }
       if !loaded || before != nil { nextBefore = page.hasNextBefore ? page.nextBefore : nil }
       loaded = true
-      error = nil
+      error = olderWindowFailure
       retryCursor = nil
     } catch is CancellationError {
       return
@@ -484,6 +498,17 @@ private final class WorkSessionState {
 
   func retryRead() async {
     await read(before: retryCursor)
+  }
+
+  private func recordCanChange(_ item: TimelineItem) -> Bool {
+    if ["PENDING", "POSSIBLE", "UNCERTAIN"].contains(item.instructionState) { return true }
+    // A previously stored assistant message may lack a completion marker.
+    guard let status = item.fields.first(where: { $0.name == "STATUS" }) else {
+      return item.kind == "ASSISTANT"
+    }
+    let value = String(decoding: status.body, as: UTF8.self).trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    return ["\"in_progress\"", "\"inProgress\"", "\"pending\""].contains(value)
   }
 
   func resend(_ item: TimelineItem) async {

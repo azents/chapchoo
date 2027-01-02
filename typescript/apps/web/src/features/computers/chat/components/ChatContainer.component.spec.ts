@@ -1472,28 +1472,46 @@ test("opens a task report while the transcript is idle", async ({
   let listFailed = false;
   let originalSessionFinished = false;
   let instructionSettled = false;
+  let olderWindowAvailable = false;
   let stopLookupFailed = false;
   let approvalUnavailable = true;
   let approvalLookups = 0;
+  function timelineField(name: string, value: unknown) {
+    const body = new TextEncoder().encode(JSON.stringify(value) + "\n");
+    return { name, body, totalBytes: BigInt(body.length) };
+  }
   function reviewPlan(completed: boolean) {
-    const content = new TextEncoder().encode(
-      JSON.stringify([
-        {
-          step: "Review the cover",
-          status: completed ? "completed" : "inProgress",
-        },
-      ]),
-    );
     return tasks.WorkSessionTimelineItem.fromPartial({
       ordinal: 4n,
       kind: "PLAN",
       fields: [
-        {
-          name: "TOOL_OUTPUT",
-          body: content,
-          totalBytes: BigInt(content.length),
-        },
+        timelineField("TOOL_OUTPUT", [
+          {
+            step: "Review the cover",
+            status: completed ? "completed" : "inProgress",
+          },
+        ]),
       ],
+    });
+  }
+  function checkCommand(completed: boolean) {
+    const fields = [
+      timelineField("TITLE", "Check cover command"),
+      timelineField("TOOL_INPUT", { command: "check-cover" }),
+      timelineField("STATUS", completed ? "completed" : "in_progress"),
+    ];
+    if (completed) {
+      fields.push(
+        timelineField("TOOL_OUTPUT", {
+          aggregatedOutput: "Cover check passed",
+          exitCode: 0,
+        }),
+      );
+    }
+    return tasks.WorkSessionTimelineItem.fromPartial({
+      ordinal: 5n,
+      kind: "TOOL",
+      fields,
     });
   }
   await page.route(taskRpc, async (route) => {
@@ -1603,17 +1621,20 @@ test("opens a task report while the transcript is idle", async ({
               tasks.WorkSessionTimeline.fromPartial({
                 session: worker,
                 items: Array.from({ length: 24 }, (_, index) => ({
-                  ordinal: BigInt(index + 5),
+                  ordinal: BigInt(index + 6),
                   kind: "ASSIGNMENT",
                   instructionText: `Review note ${index + 1}.`,
                 })),
-                nextBefore: 5n,
+                nextBefore: 6n,
               }),
             ).finish(),
           );
         }
         if (instructionSettled) {
-          expect(request.before).toBe(5n);
+          expect(request.before).toBe(6n);
+          if (!olderWindowAvailable) {
+            return route.fulfill({ status: 503, body: "Older field changed" });
+          }
           return taskResponse(
             route,
             tasks.WorkSessionTimeline.encode(
@@ -1626,7 +1647,19 @@ test("opens a task report while the transcript is idle", async ({
                     instructionState: "UNCERTAIN",
                     resendInstructionId: "cover-instruction",
                   },
+                  {
+                    ordinal: 3n,
+                    kind: "ASSISTANT",
+                    fields: [
+                      timelineField("CONTENT", {
+                        type: "text",
+                        text: "The revised cover is ready.",
+                      }),
+                      timelineField("STATUS", "completed"),
+                    ],
+                  },
                   reviewPlan(true),
+                  checkCommand(true),
                 ],
               }),
             ).finish(),
@@ -1658,9 +1691,11 @@ test("opens a task report while the transcript is idle", async ({
                       body: new Uint8Array(),
                       totalBytes: BigInt(body.length),
                     },
+                    timelineField("STATUS", "in_progress"),
                   ],
                 },
                 reviewPlan(false),
+                checkCommand(false),
               ],
             }),
           ).finish(),
@@ -1805,6 +1840,10 @@ test("opens a task report while the transcript is idle", async ({
   await expect(reply).toContainText("I checked the cover copy.");
   await expect(reply).toContainText("End of report.");
   await expect(page.getByText(/Plan · 0\/1/)).toBeVisible();
+  await page.getByText("Check cover command", { exact: true }).click();
+  await expect(
+    page.getByText("Cover check passed", { exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Show full item" }),
   ).toHaveCount(0);
@@ -1825,7 +1864,17 @@ test("opens a task report while the transcript is idle", async ({
   await expect(page).toHaveURL(/workSession=cover-worker/);
   instructionSettled = true;
   await notifyChatChange(page);
+  await expect(
+    page.getByText("Review note 24.", { exact: true }),
+  ).toBeVisible();
+  await expect(reply).toContainText("End of report.");
+  olderWindowAvailable = true;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
   await expect(page.getByText(/Plan · 1\/1/)).toBeVisible();
+  await expect(reply).toContainText("The revised cover is ready.");
+  await expect(
+    page.getByText("Cover check passed", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resend instruction" }),
   ).toBeVisible();

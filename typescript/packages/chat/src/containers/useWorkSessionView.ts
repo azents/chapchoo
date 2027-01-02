@@ -50,6 +50,24 @@ export type WorkSessionViewProps = {
   change: unknown;
 };
 
+const timelineDecoder = new TextDecoder();
+
+function recordCanChange(item: WorkSessionTimelineItem): boolean {
+  if (
+    item.instructionState === "PENDING" ||
+    item.instructionState === "POSSIBLE" ||
+    item.instructionState === "UNCERTAIN"
+  ) {
+    return true;
+  }
+  const status = item.fields.find((field) => field.name === "STATUS");
+  // A previously stored assistant message may lack a completion marker.
+  if (!status) return item.kind === "ASSISTANT";
+  return ['"in_progress"', '"inProgress"', '"pending"'].includes(
+    timelineDecoder.decode(status.body).trim(),
+  );
+}
+
 export function useWorkSessionView({
   scope,
   client,
@@ -117,26 +135,33 @@ export function useWorkSessionView({
           }
           gap = page.nextBefore;
         }
+        let olderWindowFailed = false;
         if (cursor == null && previous) {
-          // The current turn's plan is updated in place, as are pending instructions.
           const recentFirst = [...previous].reverse();
-          const latestPlan = recentFirst.find((item) => item.kind === "PLAN");
+          const latestPlan = recentFirst.find(
+            (item) =>
+              item.kind === "PLAN" &&
+              item.fields.some((field) => field.name === "TOOL_OUTPUT"),
+          );
           for (const item of recentFirst) {
             if (!active.current) return;
             if (
               !refreshed.has(item.ordinal) &&
-              (item === latestPlan ||
-                item.instructionState === "PENDING" ||
-                item.instructionState === "POSSIBLE" ||
-                item.instructionState === "UNCERTAIN")
+              (item === latestPlan || recordCanChange(item))
             ) {
-              merge(
-                await client.history({
-                  scope,
-                  before: item.ordinal + 1n,
-                  limit: 24,
-                }),
-              );
+              try {
+                merge(
+                  await client.history({
+                    scope,
+                    before: item.ordinal + 1n,
+                    limit: 24,
+                  }),
+                );
+              } catch {
+                // Keep the latest page and the older record's last complete body.
+                olderWindowFailed = true;
+                break;
+              }
             }
           }
         }
@@ -147,9 +172,10 @@ export function useWorkSessionView({
         );
         history.current = merged;
         setItems(merged);
-        setReadFailure((failure) =>
-          failure?.cursor === cursor ? undefined : failure,
-        );
+        setReadFailure((failure) => {
+          if (olderWindowFailed) return failure ?? {};
+          return failure?.cursor === cursor ? undefined : failure;
+        });
         if (cursor != null || previous == null) setBefore(response.nextBefore);
       });
       reads.current = read.catch(() => undefined);

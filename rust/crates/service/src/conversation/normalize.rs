@@ -241,7 +241,10 @@ fn encoded(value: &impl Serialize) -> Result<Vec<u8>, NativeNormalizationError> 
     bytes.push(b'\n');
     Ok(bytes)
 }
-fn replace(field: Field, value: &impl Serialize) -> Result<Update, NativeNormalizationError> {
+pub(super) fn replace(
+    field: Field,
+    value: &impl Serialize,
+) -> Result<Update, NativeNormalizationError> {
     Ok(Update {
         field,
         change: Change::Replace(encoded(value)?),
