@@ -444,10 +444,12 @@ private final class WorkSessionState {
           }
           gap = earlier.hasNextBefore ? earlier.nextBefore : nil
         }
-        // Reload windows containing older instructions whose delivery can still change.
+        // The current turn's plan is updated in place, as are pending instructions.
+        let latestPlan = items.last { $0.kind == "PLAN" }?.ordinal
         for item in items.reversed()
         where !refreshed.contains(item.ordinal)
-          && ["PENDING", "POSSIBLE", "UNCERTAIN"].contains(item.instructionState)
+          && (item.ordinal == latestPlan
+            || ["PENDING", "POSSIBLE", "UNCERTAIN"].contains(item.instructionState))
         {
           query.before = item.ordinal + 1
           let updated = try await active.workSessionHistory(query)
@@ -769,7 +771,7 @@ struct WorkSessionApprovals<Content: View>: View {
     @Bindable var state = state
     return content(state.requests, state.select)
       .safeAreaInset(edge: .top) {
-        if let error = state.lookupFailure, notificationID != nil || sessionID != nil {
+        if let error = state.lookupFailure {
           ChapchooRetryNotice(message: error) { retry += 1 }
             .padding(.horizontal, ChapchooTheme.contentPadding)
         }
@@ -908,24 +910,42 @@ private final class WorkSessionApprovalState {
 struct StopAllAgentWorkButton: View {
   let active: ActiveClient
   let agentID: String
-  @State private var supported = false
+  @State private var state = StopAllAgentWorkState()
+
+  var body: some View {
+    StopAllAgentWorkControl(
+      availability: state.availability, stopping: state.stopping, error: state.error,
+      retry: { Task { await state.loadAvailability(active: active, agentID: agentID) } },
+      stop: { Task { await state.stop(active: active, agentID: agentID) } }
+    )
+    .task(id: agentID) {
+      await state.loadAvailability(active: active, agentID: agentID)
+    }
+  }
+}
+
+private struct StopAllAgentWorkControl: View {
+  let availability: StopAllAgentWorkState.Availability
+  let stopping: Bool
+  let error: String?
+  let retry: () -> Void
+  let stop: () -> Void
   @State private var confirming = false
-  @State private var stopping = false
-  @State private var error: String?
-  @State private var requestID: String?
-  @State private var availabilityError: String?
 
   var body: some View {
     Group {
-      if supported {
+      switch availability {
+      case .loading, .unsupported:
+        EmptyView()
+      case .available:
         Button("Stop All Work", systemImage: "stop.circle") { confirming = true }
           .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
           .disabled(stopping)
         if let error { ChapchooNotice(message: error) }
-      } else if let availabilityError {
+      case .failed(let message):
         VStack(alignment: .leading, spacing: ChapchooMetrics.smallSpacing) {
           Text("Stop All Work").font(.subheadline.weight(.semibold))
-          ChapchooRetryNotice(message: availabilityError) { Task { await loadAvailability() } }
+          ChapchooRetryNotice(message: message, retry: retry)
         }
       }
     }
@@ -933,32 +953,42 @@ struct StopAllAgentWorkButton: View {
       "Stop the main conversation and active work sessions?",
       isPresented: $confirming, titleVisibility: .visible
     ) {
-      Button("Stop All Work", role: .destructive) { Task { await stop() } }
-    }
-    .task(id: agentID) {
-      await loadAvailability()
+      Button("Stop All Work", role: .destructive, action: stop)
     }
   }
+}
 
-  private func loadAvailability() async {
-    availabilityError = nil
+@MainActor
+@Observable
+private final class StopAllAgentWorkState {
+  enum Availability {
+    case loading
+    case unsupported
+    case available
+    case failed(String)
+  }
+
+  private(set) var availability: Availability = .loading
+  private(set) var stopping = false
+  private(set) var error: String?
+  private var requestID: String?
+
+  func loadAvailability(active: ActiveClient, agentID: String) async {
+    availability = .loading
     var request = Chapchoo_Computers_AgentRequest()
     request.agentID = agentID
     do {
       let setting = try await active.getWorkSessionLimit(request)
       try Task.checkCancellation()
-      supported = setting.limit > 0
-    } catch is CancellationError {
-      return
+      availability = setting.limit > 0 ? .available : .unsupported
     } catch let failure as RPCError where failure.code == .unimplemented {
-      supported = false
+      if !Task.isCancelled { availability = .unsupported }
     } catch {
-      supported = false
-      availabilityError = ClientModel.message(error)
+      if !Task.isCancelled { availability = .failed(ClientModel.message(error)) }
     }
   }
 
-  private func stop() async {
+  func stop(active: ActiveClient, agentID: String) async {
     guard !stopping else { return }
     let id = requestID ?? UUID().uuidString
     requestID = id
@@ -970,9 +1000,10 @@ struct StopAllAgentWorkButton: View {
     request.requestID = id
     do {
       try await active.stopAllAgentWork(request)
+      try Task.checkCancellation()
       requestID = nil
     } catch {
-      self.error = ClientModel.message(error)
+      if !Task.isCancelled { self.error = ClientModel.message(error) }
     }
   }
 }

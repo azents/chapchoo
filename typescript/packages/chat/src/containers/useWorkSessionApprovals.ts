@@ -136,7 +136,7 @@ export function useWorkSessionApprovals({
     shown,
     notification,
     onAccepted,
-    loadFailed: loadFailed && (notification != null || sessionId != null),
+    loadFailed,
     reload: () => retry.current(),
   };
 }

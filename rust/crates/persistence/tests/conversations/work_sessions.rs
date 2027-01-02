@@ -1083,7 +1083,7 @@ async fn exercise_sessions(
         text: &owner_text,
         replaces: None,
     };
-    store
+    let pending_resume = store
         .accept_owner_work_instruction(&owner, &resume_draft, fixture.now)
         .await?;
     let reopening = store
@@ -1115,6 +1115,77 @@ async fn exercise_sessions(
         accepted.resume.ok_or("Lost the previous native thread")?.0 == target,
         "Reserving after an abandoned launch must retain the original native target"
     );
+    assert_eq!(
+        store
+            .begin_work_session(route(), &accepted.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .observe_work_session_start(route(), &accepted.generation, &thread, &captured)
+        .await?;
+    assert!(
+        store
+            .begin_work_instruction(route(), &accepted.generation, &pending_resume)
+            .await?
+    );
+    store
+        .record_work_session_terminal(
+            route(),
+            &accepted.generation,
+            WorkSessionTerminal::Interrupted,
+        )
+        .await?;
+    let blocker = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "reserve-final-capacity-slot",
+            WorkSessionAssignment {
+                title: "Use the available slot",
+                goal: "Keep the resend waiting for capacity",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    let occupied = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Missing capacity blocker")?;
+    assert_eq!(occupied.id, blocker.id);
+    store
+        .accept_owner_work_instruction(
+            &owner,
+            &WorkInstructionDraft {
+                request_id: "resend-interrupted-work",
+                replaces: Some(&pending_resume),
+                ..resume_draft
+            },
+            fixture.now,
+        )
+        .await?;
+    assert!(store.reserve_work_session(route()).await?.is_none());
+    let waiting = store
+        .owner_work_session(&owner, &scope(), &accepted.id, fixture.now)
+        .await?;
+    assert_eq!(waiting.state, "QUEUED");
+    assert_eq!(waiting.queue_reason.as_deref(), Some("CAPACITY"));
+    assert!(waiting.can_stop && waiting.generation.is_none());
+    store
+        .stop_queued_work_session(&owner, scope(), &accepted.id, fixture.now)
+        .await?;
+    store
+        .request_work_session_stop(
+            &owner,
+            scope(),
+            &occupied.id,
+            &occupied.generation,
+            fixture.now,
+        )
+        .await?;
+    assert!(store.reserve_work_session(route()).await?.is_none());
     store
         .stop_all_work_sessions(&owner, agent, fixture.now)
         .await?;

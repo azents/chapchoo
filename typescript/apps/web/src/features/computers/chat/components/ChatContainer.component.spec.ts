@@ -1472,6 +1472,29 @@ test("opens a task report while the transcript is idle", async ({
   let listFailed = false;
   let instructionSettled = false;
   let stopLookupFailed = false;
+  let approvalUnavailable = true;
+  let approvalLookups = 0;
+  function reviewPlan(completed: boolean) {
+    const content = new TextEncoder().encode(
+      JSON.stringify([
+        {
+          step: "Review the cover",
+          status: completed ? "completed" : "inProgress",
+        },
+      ]),
+    );
+    return tasks.WorkSessionTimelineItem.fromPartial({
+      ordinal: 4n,
+      kind: "PLAN",
+      fields: [
+        {
+          name: "TOOL_OUTPUT",
+          body: content,
+          totalBytes: BigInt(content.length),
+        },
+      ],
+    });
+  }
   await page.route(taskRpc, async (route) => {
     const payload = route.request().postDataJSON() as {
       json: { operation: string; payload: number[] };
@@ -1490,6 +1513,25 @@ test("opens a task report while the transcript is idle", async ({
           }).finish(),
         );
       case "work_approvals":
+        approvalLookups += 1;
+        if (approvalUnavailable) {
+          return route.fulfill({
+            status: 500,
+            json: {
+              error: {
+                json: {
+                  message: "Approval service unavailable",
+                  code: -32603,
+                  data: {
+                    code: "INTERNAL_SERVER_ERROR",
+                    path: "computers.tasks.command",
+                    httpStatus: 500,
+                  },
+                },
+              },
+            },
+          });
+        }
         return taskResponse(
           route,
           tasks.WorkSessionLiveApprovals.encode(
@@ -1559,20 +1601,18 @@ test("opens a task report while the transcript is idle", async ({
             tasks.WorkSessionTimeline.encode(
               tasks.WorkSessionTimeline.fromPartial({
                 session: worker,
-                items: [
-                  {
-                    ordinal: 26n,
-                    kind: "ASSIGNMENT",
-                    instructionText: "Close the review.",
-                  },
-                ],
-                nextBefore: 3n,
+                items: Array.from({ length: 24 }, (_, index) => ({
+                  ordinal: BigInt(index + 5),
+                  kind: "ASSIGNMENT",
+                  instructionText: `Review note ${index + 1}.`,
+                })),
+                nextBefore: 5n,
               }),
             ).finish(),
           );
         }
         if (instructionSettled) {
-          expect(request.before).toBe(3n);
+          expect(request.before).toBe(5n);
           return taskResponse(
             route,
             tasks.WorkSessionTimeline.encode(
@@ -1585,6 +1625,7 @@ test("opens a task report while the transcript is idle", async ({
                     instructionState: "UNCERTAIN",
                     resendInstructionId: "cover-instruction",
                   },
+                  reviewPlan(true),
                 ],
               }),
             ).finish(),
@@ -1618,6 +1659,7 @@ test("opens a task report while the transcript is idle", async ({
                     },
                   ],
                 },
+                reviewPlan(false),
               ],
             }),
           ).finish(),
@@ -1701,6 +1743,14 @@ test("opens a task report while the transcript is idle", async ({
     "/iframe.html?id=chat-container-transport--task-report&viewMode=story",
   );
   await expect(page.locator("#message-shared-message")).toBeVisible();
+  await expect.poll(() => approvalLookups).toBeGreaterThan(0);
+  const retryApproval = page
+    .getByRole("alert")
+    .getByRole("button", { name: "Read again" });
+  await expect(retryApproval).toBeVisible();
+  approvalUnavailable = false;
+  await retryApproval.click();
+  await expect(retryApproval).toBeHidden();
   await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- The probe forwards the original receiver with call.
     const original = Element.prototype.scrollIntoView;
@@ -1749,6 +1799,7 @@ test("opens a task report while the transcript is idle", async ({
   const reply = page.locator('[data-author="ASSISTANT"]');
   await expect(reply).toContainText("I checked the cover copy.");
   await expect(reply).toContainText("End of report.");
+  await expect(page.getByText(/Plan · 0\/1/)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Show full item" }),
   ).toHaveCount(0);
@@ -1769,6 +1820,7 @@ test("opens a task report while the transcript is idle", async ({
   await expect(page).toHaveURL(/workSession=cover-worker/);
   instructionSettled = true;
   await notifyChatChange(page);
+  await expect(page.getByText(/Plan · 1\/1/)).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Resend instruction" }),
   ).toBeVisible();

@@ -50,13 +50,14 @@ macro_rules! overview {
             let now = crate::directory::database_now!($connection, $dialect);
             let rows = diesel::sql_query($dialect.query(
                 "WITH pending AS (
-                     SELECT DISTINCT w.session_id FROM work_session_instructions w WHERE w.state='PENDING'
+                     SELECT w.session_id,MAX(CASE WHEN w.replacement_for IS NOT NULL THEN 1 ELSE 0 END) AS has_resend
+                     FROM work_session_instructions w WHERE w.state='PENDING' GROUP BY w.session_id
                  )
                  SELECT s.id,s.title,CASE WHEN e.id IS NULL AND s.starts_stopped_at IS NOT NULL THEN 'STOPPED'
                                           WHEN e.stop_requested_at IS NOT NULL AND e.state IN ('STARTING','RUNNING','UNCERTAIN') THEN 'STOPPING'
-                                          WHEN (e.state IN ('FINISHED','FAILED','STOPPED') AND resume.id IS NOT NULL AND pending.session_id IS NOT NULL AND s.starts_stopped_at IS NULL) THEN 'QUEUED'
+                                          WHEN pending.session_id IS NOT NULL THEN 'QUEUED'
                                           ELSE COALESCE(e.state,'QUEUED') END AS state,
-                     CASE WHEN (e.state IN ('FINISHED','FAILED','STOPPED') AND resume.id IS NOT NULL AND pending.session_id IS NOT NULL AND s.starts_stopped_at IS NULL) THEN NULL ELSE e.id END AS generation,s.replaces_session_id,
+                     CASE WHEN pending.session_id IS NOT NULL THEN NULL ELSE e.id END AS generation,s.replaces_session_id,
                      EXISTS(SELECT 1 FROM work_session_requests r
                             WHERE r.generation_id=e.id AND r.request_kind='PERMISSION' AND NOT r.closed AND r.answer IS NULL
                               AND e.state='RUNNING' AND e.stop_requested_at IS NULL AND r.deadline_at>?)
@@ -78,7 +79,6 @@ macro_rules! overview {
                      END AS queue_reason
                  FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
                  JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
-                 LEFT JOIN pending ON pending.session_id=s.id
                  LEFT JOIN work_session_executions e ON e.id=(
                    SELECT w.id FROM work_session_executions w WHERE w.session_id=s.id
                    ORDER BY w.attempt DESC LIMIT 1
@@ -88,6 +88,8 @@ macro_rules! overview {
                    WHERE w.session_id=s.id AND w.thread_id IS NOT NULL
                    ORDER BY w.attempt DESC LIMIT 1
                  )
+                 LEFT JOIN pending ON pending.session_id=s.id AND resume.id IS NOT NULL AND s.starts_stopped_at IS NULL
+                   AND (e.state IN ('FINISHED','FAILED','STOPPED') OR (e.state='INTERRUPTED' AND pending.has_resend=1))
                  WHERE a.agent_id=? AND a.task_id=? AND (? IS NULL OR s.id<?)
                    AND (? IS NULL OR s.id=?) ORDER BY s.id DESC LIMIT ?",
             ))

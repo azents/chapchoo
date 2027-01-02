@@ -118,12 +118,15 @@ export function useWorkSessionView({
           gap = page.nextBefore;
         }
         if (cursor == null && previous) {
-          // Reload windows containing older instructions whose delivery can still change.
-          for (const item of [...previous].reverse()) {
+          // The current turn's plan is updated in place, as are pending instructions.
+          const recentFirst = [...previous].reverse();
+          const latestPlan = recentFirst.find((item) => item.kind === "PLAN");
+          for (const item of recentFirst) {
             if (!active.current) return;
             if (
               !refreshed.has(item.ordinal) &&
-              (item.instructionState === "PENDING" ||
+              (item === latestPlan ||
+                item.instructionState === "PENDING" ||
                 item.instructionState === "POSSIBLE" ||
                 item.instructionState === "UNCERTAIN")
             ) {
