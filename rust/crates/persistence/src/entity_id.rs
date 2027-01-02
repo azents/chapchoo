@@ -197,7 +197,7 @@ mod tests {
         id: EntityId,
     }
 
-    const KINDS: [EntityKind; 27] = [
+    const KINDS: &[EntityKind] = &[
         EntityKind::User,
         EntityKind::Team,
         EntityKind::Agent,
@@ -232,12 +232,12 @@ mod tests {
     #[test]
     fn complete_dto_roundtrips_without_exposing_uuid_format() -> Result<(), StoreError> {
         let id = EntityId::generate(1_793_750_000_000)?;
-        for kind in KINDS {
+        for &kind in KINDS {
             let dto = id.to_dto(kind);
             assert_eq!(dto.len(), kind.prefix().len() + 22);
             assert!(!dto.contains('='));
             assert_eq!(EntityId::from_dto(kind, &dto)?, id);
-            for other in KINDS {
+            for &other in KINDS {
                 if other != kind {
                     assert!(EntityId::from_dto(other, &dto).is_err());
                 }
