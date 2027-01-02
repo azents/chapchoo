@@ -165,13 +165,7 @@ private struct WorkSessionView: View {
             .disabled(state.reading)
         }
         ForEach(state.items, id: \.ordinal) { item in
-          let expansion = state.expansion(for: item)
-          WorkSessionEvent(
-            item: item, agent: agent, expandedFields: expansion?.fields ?? [:],
-            loading: expansion?.loading == true, failed: expansion?.failed == true
-          ) {
-            Task { await state.expand(item) }
-          }
+          WorkSessionEvent(item: item, agent: agent)
           if item.hasResendInstructionID {
             Button("Resend Instruction") { resendConfirmation = item }
               .buttonStyle(.bordered)
@@ -253,14 +247,6 @@ private struct WorkSessionView: View {
   }
 }
 
-private struct WorkSessionExpansion {
-  let id: UUID
-  let source: [Chapchoo_Computers_WorkSessionTimelineField]
-  var fields: [String: Data] = [:]
-  var loading = true
-  var failed = false
-}
-
 @MainActor
 @Observable
 private final class WorkSessionState {
@@ -279,7 +265,6 @@ private final class WorkSessionState {
   private(set) var performing = false
   private var allStopRequest: String?
   private var resendRequests: [String: String] = [:]
-  private var expansions: [Int64: WorkSessionExpansion] = [:]
 
   init(active: ActiveClient, task: Chapchoo_Computers_AgentTaskRequest, session: Session) {
     self.active = active
@@ -346,7 +331,6 @@ private final class WorkSessionState {
           merge(updated)
         }
       }
-      for ordinal in refreshed { expansions.removeValue(forKey: ordinal) }
       if page.hasSession { current = page.session }
       items = merged.values.sorted { $0.ordinal < $1.ordinal }
       if !loaded || before != nil { nextBefore = page.hasNextBefore ? page.nextBefore : nil }
@@ -429,114 +413,28 @@ private final class WorkSessionState {
       self.error = ClientModel.message(error)
     }
   }
-  func expansion(for item: TimelineItem) -> WorkSessionExpansion? {
-    guard let entry = expansions[item.ordinal], entry.source == item.fields else { return nil }
-    return entry
-  }
-
-  func expand(_ item: TimelineItem) async {
-    let previous = expansion(for: item)
-    guard previous?.loading != true else { return }
-    let fields = item.fields.filter {
-      $0.totalBytes > Int64($0.body.count) && previous?.fields[$0.name] == nil
-    }
-    guard !fields.isEmpty else { return }
-    var expanded = WorkSessionExpansion(
-      id: UUID(), source: item.fields, fields: previous?.fields ?? [:])
-    expansions[item.ordinal] = expanded
-    defer {
-      if expansions[item.ordinal]?.id == expanded.id {
-        expanded.loading = false
-        expansions[item.ordinal] = expanded
-      }
-    }
-    do {
-      for field in fields {
-        var body = field.body
-        while Int64(body.count) < field.totalBytes {
-          try Task.checkCancellation()
-          guard
-            expansions[item.ordinal]?.id == expanded.id,
-            let offset = UInt32(exactly: body.count)
-          else { throw ClientFailure.invalidResponse }
-          var query = Chapchoo_Computers_WorkSessionTimelineMore()
-          query.scope = scope
-          query.ordinal = item.ordinal
-          query.field = field.name
-          query.offset = offset
-          let result = try await active.readWorkSessionField(query)
-          guard
-            result.totalBytes == field.totalBytes, !result.body.isEmpty,
-            Int64(result.body.count) <= field.totalBytes - Int64(body.count)
-          else {
-            throw ClientFailure.invalidResponse
-          }
-          body.append(result.body)
-        }
-        expanded.fields[field.name] = body
-      }
-    } catch is CancellationError {
-      return
-    } catch {
-      expanded.failed = true
-    }
-  }
-}
-
-func workSessionMessage(_ bytes: Data, truncated: Bool) -> String {
-  struct TextPart: Decodable { let text: String }
-  let decoder = JSONDecoder()
-  func blockText(_ data: Data) -> String? {
-    (try? decoder.decode(TextPart.self, from: data).text)
-      ?? (try? decoder.decode(String.self, from: data))
-  }
-
-  let lines = bytes.split(separator: 10, omittingEmptySubsequences: false)
-  return lines.enumerated().compactMap { index, line in
-    if let text = blockText(Data(line)) { return text }
-    guard truncated, index == lines.count - 1 else { return nil }
-    let object = line.starts(with: Data(#"{"type":"text","text":""#.utf8))
-    guard object || line.first == 34 else { return nil }
-    let suffix = Data((object ? "\"}" : "\"").utf8)
-    // Closing a cut-off string can require dropping an incomplete scalar or escape.
-    for trim in 0...min(6, line.count) {
-      let prefix = line.dropLast(trim)
-      if String(bytes: prefix, encoding: .utf8) != nil,
-        let text = blockText(Data(prefix) + suffix)
-      {
-        return text
-      }
-    }
-    return nil
-  }.joined()
 }
 
 struct WorkSessionEvent: View {
   let item: Chapchoo_Computers_WorkSessionTimelineItem
   let agent: ClientAgent
-  let expandedFields: [String: Data]
-  let loading: Bool
-  let failed: Bool
-  let onExpand: () -> Void
+  private struct TextPart: Decodable { let text: String }
 
   private var message: String {
     if item.hasInstructionText { return item.instructionText }
-    if let expanded = expandedFields["CONTENT"] {
-      return workSessionMessage(expanded, truncated: false)
-    }
-    guard let content = item.fields.first(where: { $0.name == "CONTENT" }) else { return "" }
-    return workSessionMessage(
-      content.body, truncated: content.totalBytes > Int64(content.body.count))
+    let decoder = JSONDecoder()
+    return field("CONTENT").split(separator: "\n").compactMap { line in
+      let data = Data(line.utf8)
+      return (try? decoder.decode(TextPart.self, from: data).text)
+        ?? (try? decoder.decode(String.self, from: data))
+    }.joined()
   }
 
   var body: some View {
     let tool = item.kind == "TOOL" || item.kind == "PLAN"
-    let truncated = item.fields.filter {
-      $0.totalBytes > Int64($0.body.count) && expandedFields[$0.name] == nil
-    }
     let owner = item.kind == "OWNER"
     let assignment = item.kind == "ASSIGNMENT" || item.kind == "AGENT"
-    if tool || !message.isEmpty || !truncated.isEmpty {
+    if tool || !message.isEmpty {
       VStack(alignment: owner ? .trailing : .leading, spacing: ChapchooMetrics.smallSpacing) {
         if tool {
           DisclosureGroup(
@@ -569,18 +467,13 @@ struct WorkSessionEvent: View {
             MessageBody(text: message, fromUser: owner)
           }
         }
-        if !truncated.isEmpty {
-          Button(failed ? "Try Again" : "Show Full Item", action: onExpand)
-            .buttonStyle(ChapchooActionStyle(emphasis: .secondary))
-            .disabled(loading)
-        }
       }
       .frame(maxWidth: .infinity, alignment: owner ? .trailing : .leading)
     }
   }
 
   private func field(_ name: String) -> String {
-    let data = expandedFields[name] ?? item.fields.first { $0.name == name }?.body ?? Data()
+    let data = item.fields.first { $0.name == name }?.body ?? Data()
     return String(decoding: data, as: UTF8.self)
   }
 }

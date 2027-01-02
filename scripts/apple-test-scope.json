@@ -122,6 +122,6 @@
   "swift/apps/chapchoo-ios/Tests/WorkSessionMessageTests.swift": {
     "tests": 1,
     "lines": 63,
-    "reason": "Render the actual iOS SwiftUI work-session rows with native theme assets and ImageRenderer. Check that clipped output still reaches the transcript and attach the rendered native component."
+    "reason": "Render the actual iOS SwiftUI work-session rows with native theme assets and ImageRenderer. Check the three sender treatments in the complete native transcript and attach the rendered component."
   }
 }

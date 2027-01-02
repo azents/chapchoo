@@ -1457,7 +1457,7 @@ test("opens a task report while the transcript is idle", async ({
       type: "text",
       text:
         "I checked the cover copy. " +
-        "Detailed findings. ".repeat(240) +
+        "Detailed findings. ".repeat(1900) +
         "End of report.",
     }) + "\n",
   );
@@ -1565,7 +1565,7 @@ test("opens a task report while the transcript is idle", async ({
                   fields: [
                     {
                       name: "CONTENT",
-                      body: body.slice(0, 4096),
+                      body: new Uint8Array(),
                       totalBytes: BigInt(body.length),
                     },
                   ],
@@ -1584,7 +1584,7 @@ test("opens a task report while the transcript is idle", async ({
           route,
           tasks.WorkSessionTimelineField.encode({
             name: "CONTENT",
-            body: body.slice(offset),
+            body: body.slice(offset, offset + 32768),
             totalBytes: BigInt(body.length),
           }).finish(),
         );
@@ -1692,7 +1692,10 @@ test("opens a task report while the transcript is idle", async ({
   );
   const reply = page.locator('[data-author="ASSISTANT"]');
   await expect(reply).toContainText("I checked the cover copy.");
-  await expect(reply).not.toContainText("End of report.");
+  await expect(reply).toContainText("End of report.");
+  await expect(
+    page.getByRole("button", { name: "Show full item" }),
+  ).toHaveCount(0);
   await testInfo.attach("work-session-conversation", {
     body: await page.screenshot(),
     contentType: "image/png",
@@ -1707,8 +1710,6 @@ test("opens a task report while the transcript is idle", async ({
     contentType: "image/png",
   });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByRole("button", { name: "Show full item" }).click();
-  await expect(reply).toContainText("End of report.");
   await page.getByRole("button", { name: "Work session actions" }).click();
   await expect(
     page.getByRole("menuitem", { name: "Stop session" }),

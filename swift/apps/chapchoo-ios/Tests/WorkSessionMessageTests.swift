@@ -5,22 +5,7 @@ import Testing
 @testable import Chapchoo
 
 @Test @MainActor
-func workSessionTranscriptRendersAssignmentOwnerAndTruncatedReply() throws {
-  let prefix =
-    Data(
-      #"""
-      {"type":"text","text":"First "}
-      {"type":"text","text":"line\n
-      """#.utf8) + Data([92])
-  #expect(workSessionMessage(prefix, truncated: true) == "First line\n")
-  #expect(workSessionMessage(prefix, truncated: false) == "First ")
-
-  let scalar = Data(#"{"type":"text","text":"Test "#.utf8) + Data([0xED, 0x95])
-  #expect(workSessionMessage(scalar, truncated: true) == "Test ")
-
-  let other = Data(#"{"type":"resource","text":"Internal"#.utf8)
-  #expect(workSessionMessage(other, truncated: true).isEmpty)
-
+func workSessionTranscriptRendersAssignmentOwnerAndReply() throws {
   let agent = try ClientAgent(
     .with {
       $0.id = "fixture"
@@ -42,8 +27,8 @@ func workSessionTranscriptRendersAssignmentOwnerAndTruncatedReply() throws {
         .with {
           $0.name = "CONTENT"
           $0.body = Data(
-            #"{"type":"text","text":"I checked the cover. The headline is intact."#.utf8)
-          $0.totalBytes = Int64($0.body.count + 50)
+            #"{"type":"text","text":"I checked the cover. The headline is intact."}"#.utf8)
+          $0.totalBytes = Int64($0.body.count)
         }
       ]
     },
@@ -51,8 +36,7 @@ func workSessionTranscriptRendersAssignmentOwnerAndTruncatedReply() throws {
 
   let transcript = VStack(alignment: .leading, spacing: ChapchooMetrics.mediumSpacing) {
     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-      WorkSessionEvent(item: row, agent: agent, expandedFields: [:], loading: false, failed: false)
-      {}
+      WorkSessionEvent(item: row, agent: agent)
     }
   }
   .padding(ChapchooTheme.contentPadding)

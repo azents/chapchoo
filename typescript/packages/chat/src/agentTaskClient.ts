@@ -27,9 +27,6 @@ export interface WorkSessionClient {
   history(
     input: wire.WorkSessionTimelineRequest,
   ): Promise<wire.WorkSessionTimeline>;
-  field(
-    input: wire.WorkSessionTimelineMore,
-  ): Promise<wire.WorkSessionTimelineField>;
   instruct(
     input: wire.WorkSessionOwnerInstruction,
   ): Promise<wire.WorkSessionInstructionReceipt>;
@@ -45,6 +42,54 @@ export interface WorkSessionClient {
   answer(input: wire.WorkSessionOwnerAnswer): Promise<void>;
 }
 
+async function completeWorkSessionItem(
+  transport: TaskTransport,
+  scope: wire.WorkSessionOwnerScope,
+  item: wire.WorkSessionTimelineItem,
+): Promise<wire.WorkSessionTimelineItem> {
+  let instructionText = item.instructionText;
+  const fields: wire.WorkSessionTimelineField[] = [];
+  for (const field of item.fields) {
+    const parts = [field.body];
+    let offset = field.body.length;
+    while (BigInt(offset) < field.totalBytes) {
+      const input = { scope, ordinal: item.ordinal, field: field.name, offset };
+      const piece = wire.WorkSessionTimelineField.decode(
+        await transport(
+          "work_field",
+          wire.WorkSessionTimelineMore.encode(input).finish(),
+        ),
+      );
+      const end = offset + piece.body.length;
+      if (
+        piece.name !== field.name ||
+        piece.totalBytes !== field.totalBytes ||
+        !piece.body.length ||
+        BigInt(end) > field.totalBytes
+      ) {
+        throw new Error("Work session field changed");
+      }
+      parts.push(piece.body);
+      offset = end;
+    }
+    let body = field.body;
+    if (parts.length > 1) {
+      body = new Uint8Array(offset);
+      let written = 0;
+      for (const part of parts) {
+        body.set(part, written);
+        written += part.length;
+      }
+    }
+    if (field.name === "INSTRUCTION") {
+      instructionText = new TextDecoder().decode(body);
+    } else {
+      fields.push({ ...field, body });
+    }
+  }
+  return { ...item, instructionText, fields };
+}
+
 function workSessionClient(transport: TaskTransport): WorkSessionClient {
   return {
     async list(input) {
@@ -56,20 +101,20 @@ function workSessionClient(transport: TaskTransport): WorkSessionClient {
       );
     },
     async history(input) {
-      return wire.WorkSessionTimeline.decode(
+      const scope = input.scope;
+      if (!scope) throw new Error("Work session is required");
+      const page = wire.WorkSessionTimeline.decode(
         await transport(
           "work_history",
           wire.WorkSessionTimelineRequest.encode(input).finish(),
         ),
       );
-    },
-    async field(input) {
-      return wire.WorkSessionTimelineField.decode(
-        await transport(
-          "work_field",
-          wire.WorkSessionTimelineMore.encode(input).finish(),
+      const items = await Promise.all(
+        page.items.map((item) =>
+          completeWorkSessionItem(transport, scope, item),
         ),
       );
+      return { ...page, items };
     },
     async instruct(input) {
       return wire.WorkSessionInstructionReceipt.decode(

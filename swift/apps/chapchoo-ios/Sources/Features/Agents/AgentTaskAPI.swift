@@ -69,7 +69,8 @@ extension ActiveClient {
   func workSessionHistory(
     _ request: Chapchoo_Computers_WorkSessionTimelineRequest
   ) async throws -> Chapchoo_Computers_WorkSessionTimeline {
-    try await connection.call(credential) { rpc, headers in
+    var page: Chapchoo_Computers_WorkSessionTimeline = try await connection.call(credential) {
+      rpc, headers in
       if self.isMac {
         return try await Chapchoo_Computers_LocalAgents.Client(wrapping: rpc).workSessionHistory(
           request, metadata: headers, options: VerifiedConnection.deadline)
@@ -77,6 +78,37 @@ extension ActiveClient {
       return try await Chapchoo_Computers_Agents.Client(wrapping: rpc).workSessionHistory(
         request, metadata: headers, options: VerifiedConnection.deadline)
     }
+    for index in page.items.indices {
+      var item = page.items[index]
+      var fields: [Chapchoo_Computers_WorkSessionTimelineField] = []
+      for var field in item.fields {
+        while Int64(field.body.count) < field.totalBytes {
+          try Task.checkCancellation()
+          guard let offset = UInt32(exactly: field.body.count) else {
+            throw ClientFailure.invalidResponse
+          }
+          var query = Chapchoo_Computers_WorkSessionTimelineMore()
+          query.scope = request.scope
+          query.ordinal = item.ordinal
+          query.field = field.name
+          query.offset = offset
+          let piece = try await readWorkSessionField(query)
+          guard piece.name == field.name, piece.totalBytes == field.totalBytes,
+            !piece.body.isEmpty,
+            Int64(piece.body.count) <= field.totalBytes - Int64(field.body.count)
+          else { throw ClientFailure.invalidResponse }
+          field.body.append(piece.body)
+        }
+        if field.name == "INSTRUCTION" {
+          item.instructionText = String(decoding: field.body, as: UTF8.self)
+        } else {
+          fields.append(field)
+        }
+      }
+      item.fields = fields
+      page.items[index] = item
+    }
+    return page
   }
 
   func readWorkSessionField(

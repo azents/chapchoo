@@ -147,8 +147,9 @@ struct Field {
     total_bytes: i64,
 }
 
-const ITEM_BYTES: usize = 28 * 1024;
-const PAGE_BYTES: usize = 44 * 1024;
+const INLINE_WIRE_BYTES: usize = 32 * 1024;
+const FIELD_CHUNK_BYTES: usize = 32 * 1024;
+const INSTRUCTION_FIELD: &str = "INSTRUCTION";
 
 impl Store {
     pub async fn work_session_timeline<'a>(
@@ -201,50 +202,59 @@ impl Store {
             .load::<Item>(connection)
             .await?;
             let mut result = Vec::new();
-            let mut used = 0;
+            let mut inline_bytes = INLINE_WIRE_BYTES;
             let mut next_before = None;
             for item in items {
                 if i64::try_from(result.len()).map_err(|_| StoreError::Integrity)? == read.limit {
                     next_before = result.last().map(|row: &WorkTimelineItem| row.ordinal);
                     break;
                 }
-                let fields = diesel::sql_query(dialect.query(
-                    "SELECT field,substr(content,1,4096) AS body,CAST(length(content) AS BIGINT) AS total_bytes
+                // All selected rows stay on the page. A field that cannot fit entirely in
+                // the unary response is carried separately before the client displays it.
+                let mut fields = Vec::new();
+                let instruction_text = match item.instruction_text {
+                    Some(text) if text.len() > inline_bytes => {
+                        fields.push(WorkTimelineField {
+                            name: INSTRUCTION_FIELD.to_owned(),
+                            body: Vec::new(),
+                            total_bytes: i64::try_from(text.len())
+                                .map_err(|_| StoreError::Integrity)?,
+                        });
+                        None
+                    }
+                    Some(text) => {
+                        inline_bytes -= text.len();
+                        Some(text)
+                    }
+                    None => None,
+                };
+                let native_fields = diesel::sql_query(dialect.query(
+                    "SELECT field,
+                            CASE WHEN length(content)<=? THEN content ELSE substr(content,1,0) END AS body,
+                            CAST(length(content) AS BIGINT) AS total_bytes
                      FROM work_session_timeline_fields WHERE session_id=? AND ordinal=? ORDER BY field",
                 ))
+                .bind::<BigInt, _>(i64::try_from(inline_bytes).map_err(|_| StoreError::Integrity)?)
                 .bind::<IdentitySql, _>(session)
                 .bind::<BigInt, _>(item.ordinal)
                 .load::<Field>(connection)
                 .await?;
-                let weight = item.instruction_text.as_ref().map_or(0, |text| text.len())
-                    + fields
-                        .iter()
-                        .map(|field| field.body.len() + field.field.len() + 16)
-                        .sum::<usize>()
-                    + 64;
-                if !result.is_empty() && used + weight > PAGE_BYTES {
-                    next_before = result.last().map(|row: &WorkTimelineItem| row.ordinal);
-                    break;
+                for mut field in native_fields {
+                    if field.body.len() > inline_bytes {
+                        field.body.clear();
+                    }
+                    inline_bytes -= field.body.len();
+                    fields.push(WorkTimelineField {
+                        name: field.field,
+                        body: field.body,
+                        total_bytes: field.total_bytes,
+                    });
                 }
-                used += weight;
-                let mut remaining = ITEM_BYTES;
-                let fields = fields
-                    .into_iter()
-                    .map(|mut field| {
-                        field.body.truncate(remaining);
-                        remaining -= field.body.len();
-                        WorkTimelineField {
-                            name: field.field,
-                            body: field.body,
-                            total_bytes: field.total_bytes,
-                        }
-                    })
-                    .collect();
                 result.push(WorkTimelineItem {
                     ordinal: item.ordinal,
                     kind: item.item_kind,
                     instruction_state: item.instruction_state,
-                    instruction_text: item.instruction_text,
+                    instruction_text,
                     resend_instruction_id: item
                         .resend_instruction_id
                         .map(|id| id.to_dto(EntityKind::WorkSessionInstruction)),
@@ -282,6 +292,41 @@ impl Store {
         };
         operation!(self, |connection, dialect| {
             admit_agent_task!(self, connection, dialect, authority, agent);
+            if field == INSTRUCTION_FIELD {
+                #[derive(diesel::QueryableByName)]
+                struct Instruction {
+                    #[diesel(sql_type = Nullable<Text>)]
+                    text: Option<String>,
+                }
+                let payload = diesel::sql_query(dialect.query(
+                    "SELECT CASE WHEN t.item_kind='ASSIGNMENT'
+                                 THEN s.goal || COALESCE(separator.content || s.handover,'')
+                                 ELSE i.text END AS text
+                     FROM work_session_timeline t JOIN work_sessions s ON s.id=t.session_id
+                     JOIN work_session_assignments a ON a.id=s.assignment_id
+                     CROSS JOIN (SELECT ? AS content) AS separator
+                     LEFT JOIN work_session_instructions i ON i.id=t.instruction_id
+                     WHERE t.session_id=? AND t.ordinal=? AND a.agent_id=? AND a.task_id=?",
+                ))
+                .bind::<Text, _>("\n\n")
+                .bind::<IdentitySql, _>(session)
+                .bind::<BigInt, _>(ordinal)
+                .bind::<IdentitySql, _>(agent)
+                .bind::<IdentitySql, _>(task)
+                .get_result::<Instruction>(connection)
+                .await
+                .optional()?
+                .and_then(|row| row.text)
+                .ok_or(StoreError::NotFound)?;
+                let bytes = payload.as_bytes();
+                let start = usize::try_from(offset).map_err(|_| StoreError::InvalidInput)?;
+                let tail = bytes.get(start..).ok_or(StoreError::InvalidInput)?;
+                return Ok(WorkTimelineField {
+                    name: field.to_owned(),
+                    body: tail[..tail.len().min(FIELD_CHUNK_BYTES)].to_vec(),
+                    total_bytes: i64::try_from(bytes.len()).map_err(|_| StoreError::Integrity)?,
+                });
+            }
             let row = diesel::sql_query(dialect.query(
                 "SELECT f.field,substr(f.content,?,32768) AS body,
                         CAST(length(f.content) AS BIGINT) AS total_bytes

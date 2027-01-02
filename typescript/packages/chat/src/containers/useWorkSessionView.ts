@@ -7,7 +7,6 @@ import type {
   WorkSessionTimelineItem,
 } from "@chapchoo/rpc-client/wire/computers";
 import type { WorkSessionClient } from "../agentTaskClient";
-import { useWorkSessionFields } from "./useWorkSessionFields";
 
 export type WorkSessionViewCopy = {
   session: string;
@@ -29,7 +28,6 @@ export type WorkSessionViewCopy = {
   stopError: string;
   confirmStopAll: string;
   approval: string;
-  fullItem: string;
   state: Readonly<Record<string, string>>;
 };
 
@@ -227,12 +225,6 @@ export function useWorkSessionView({
     }
   }
 
-  const { displayItems, expandItem } = useWorkSessionFields({
-    items,
-    client,
-    scope,
-  });
-
   function reload(cursor?: bigint) {
     void load(cursor)
       .then(() => {
@@ -250,7 +242,7 @@ export function useWorkSessionView({
 
   return {
     copy,
-    items: displayItems,
+    items,
     current,
     before,
     message,
@@ -266,6 +258,5 @@ export function useWorkSessionView({
     send,
     stop,
     resendInstruction,
-    expandItem,
   };
 }

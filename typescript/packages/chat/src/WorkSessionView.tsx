@@ -46,33 +46,12 @@ function blockText(line: string): string | undefined {
   return undefined;
 }
 
-function partialBlockText(line: string): string {
-  const object = line.startsWith('{"type":"text","text":"');
-  if (!object && !line.startsWith('"')) return "";
-  // Closing a cut-off string can require dropping an incomplete JSON escape.
-  for (let trim = 0; trim <= 6; trim++) {
-    const prefix = line.slice(0, line.length - trim);
-    const text = blockText(prefix + (object ? '"}' : '"'));
-    if (text != null) return text;
-  }
-  return "";
-}
-
 function messageText(item: WorkSessionTimelineItem): string {
   if (item.instructionText != null) return item.instructionText;
   const content = item.fields.find((field) => field.name === "CONTENT");
-  if (!content) return "";
-  const truncated = BigInt(content.body.length) < content.totalBytes;
-  const lines = new TextDecoder()
-    .decode(content.body, { stream: truncated })
-    .split("\n");
-  return lines
-    .map(
-      (line, index) =>
-        blockText(line) ??
-        (truncated && index === lines.length - 1 ? partialBlockText(line) : ""),
-    )
-    .join("");
+  return content
+    ? decode(content.body).split("\n").map(blockText).join("")
+    : "";
 }
 
 function fieldText(item: WorkSessionTimelineItem, name: string): string {
@@ -148,46 +127,6 @@ function ItemBody({
   );
 }
 
-function SessionItem({
-  item,
-  copy,
-  agent,
-  expanded,
-  canExpand,
-  reading,
-  failed,
-  onExpand,
-}: {
-  item: WorkSessionTimelineItem;
-  copy: Copy;
-  agent: WorkSessionViewProps["agent"];
-  expanded?: WorkSessionTimelineItem["fields"];
-  canExpand: boolean;
-  reading: boolean;
-  failed: boolean;
-  onExpand: () => void;
-}) {
-  return (
-    <>
-      <ItemBody
-        item={expanded ? { ...item, fields: expanded } : item}
-        copy={copy}
-        agent={agent}
-      />
-      {canExpand && (
-        <Button
-          variant="default"
-          size="compact-sm"
-          loading={reading}
-          onClick={onExpand}
-        >
-          {failed ? copy.reload : copy.fullItem}
-        </Button>
-      )}
-    </>
-  );
-}
-
 export function WorkSessionView(props: WorkSessionViewProps) {
   const state = useWorkSessionView(props);
   const { scope, client, locale } = props;
@@ -223,7 +162,6 @@ export function WorkSessionScreen({
   send,
   stop,
   resendInstruction,
-  expandItem,
   approvals,
 }: ReturnType<typeof useWorkSessionView> & {
   agent: WorkSessionViewProps["agent"];
@@ -281,18 +219,9 @@ export function WorkSessionScreen({
         </Button>
       )}
       <Stack gap="md" aria-label={copy.session}>
-        {items?.map(({ item, expanded, canExpand, reading, failed }) => (
+        {items?.map((item) => (
           <div key={item.ordinal.toString()}>
-            <SessionItem
-              item={item}
-              copy={copy}
-              agent={agent}
-              expanded={expanded}
-              canExpand={canExpand}
-              reading={reading}
-              failed={failed}
-              onExpand={() => void expandItem(item)}
-            />
+            <ItemBody item={item} copy={copy} agent={agent} />
             {item.resendInstructionId && (
               <Button
                 variant="default"

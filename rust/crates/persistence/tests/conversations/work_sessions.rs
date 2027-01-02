@@ -246,14 +246,20 @@ async fn exercise_sessions(
         Err(StoreError::InvalidTransition)
     ));
     let original = captured_piece(1, "first", b"private coordination")?;
-    let large_tool_output = vec![b'x'; 6_000];
+    let large_tool_output = vec![b'x'; 40_000];
     let first_display = [ConversationRecordUpdate {
         kind: ConversationRecordKind::Tool,
         native_id: "tool-fixture".to_owned(),
-        fields: vec![ConversationFieldUpdate {
-            field: ConversationRecordField::ToolOutput,
-            change: ConversationFieldChange::Replace(large_tool_output.clone()),
-        }],
+        fields: vec![
+            ConversationFieldUpdate {
+                field: ConversationRecordField::Description,
+                change: ConversationFieldChange::Replace(vec![b'v'; 32 * 1024]),
+            },
+            ConversationFieldUpdate {
+                field: ConversationRecordField::ToolOutput,
+                change: ConversationFieldChange::Replace(large_tool_output.clone()),
+            },
+        ],
     }];
     store
         .append_work_session_capture(route(), generation, &thread, &original, &first_display)
@@ -273,18 +279,65 @@ async fn exercise_sessions(
     assert_eq!(latest.items.len(), 1);
     let tool = &latest.items[0];
     assert_eq!(tool.kind, "TOOL");
-    assert_eq!(tool.fields[0].body.len(), 4096);
-    let tail = store
-        .work_session_timeline_field(
+    let output = tool
+        .fields
+        .iter()
+        .find(|field| field.name == "TOOL_OUTPUT")
+        .ok_or("Tool output metadata missing")?;
+    assert!(output.body.is_empty());
+    assert_eq!(output.total_bytes, i64::try_from(large_tool_output.len())?);
+    let two_messages = store
+        .work_session_timeline(
             &owner,
-            &timeline,
-            tool.ordinal,
-            "TOOL_OUTPUT",
-            4096,
+            &WorkTimelineRead {
+                task: scope(),
+                limit: 2,
+                ..timeline
+            },
             fixture.now,
         )
         .await?;
-    assert_eq!(tail.body, large_tool_output[4096..]);
+    assert_eq!(two_messages.items.len(), 2);
+    assert!(two_messages.next_before.is_none());
+    let assignment = &two_messages.items[0];
+    assert_eq!(assignment.kind, "ASSIGNMENT");
+    assert!(assignment.instruction_text.is_none());
+    let metadata = assignment
+        .fields
+        .first()
+        .ok_or("Assignment body metadata missing")?;
+    assert_eq!(metadata.name, "INSTRUCTION");
+    assert!(metadata.body.is_empty());
+    let assignment_body = store
+        .work_session_timeline_field(
+            &owner,
+            &timeline,
+            assignment.ordinal,
+            &metadata.name,
+            0,
+            fixture.now,
+        )
+        .await?;
+    assert_eq!(
+        assignment_body.body,
+        b"Trace the delivery worker\n\nCompare the stored receipt."
+    );
+    let mut complete_output = Vec::new();
+    while complete_output.len() < large_tool_output.len() {
+        let part = store
+            .work_session_timeline_field(
+                &owner,
+                &timeline,
+                tool.ordinal,
+                "TOOL_OUTPUT",
+                u32::try_from(complete_output.len())?,
+                fixture.now,
+            )
+            .await?;
+        assert!(!part.body.is_empty());
+        complete_output.extend(part.body);
+    }
+    assert_eq!(complete_output, large_tool_output);
     let prior = store
         .work_session_timeline(
             &owner,

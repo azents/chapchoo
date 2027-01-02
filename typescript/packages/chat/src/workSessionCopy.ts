@@ -14,7 +14,6 @@ const en = {
   resendWarning:
     "Codex may already have received this instruction. Resending can repeat its effects.",
   stop: "Stop session",
-  fullItem: "Show full item",
   stopAll: "Stop all work",
   actions: "Work session actions",
   stopError: "Could not stop work.",
@@ -66,7 +65,6 @@ const ko: typeof en = {
   resendWarning:
     "Codex가 이미 이 지시를 받았을 수 있습니다. 다시 보내면 같은 작업을 반복할 수 있습니다.",
   stop: "세션 중단",
-  fullItem: "전체 내용 보기",
   stopAll: "전체 작업 중단",
   actions: "작업 세션 메뉴",
   stopError: "작업을 중단할 수 없습니다.",
@@ -118,7 +116,6 @@ const ja: typeof en = {
   resendWarning:
     "Codex がこの指示を受け取っている可能性があります。再送すると同じ操作が繰り返されることがあります。",
   stop: "セッションを停止",
-  fullItem: "すべて表示",
   stopAll: "すべての作業を停止",
   actions: "作業セッションの操作",
   stopError: "作業を停止できませんでした。",
@@ -170,7 +167,6 @@ const fr: typeof en = {
   resendWarning:
     "Codex a peut-être déjà reçu cette instruction. La renvoyer peut répéter son effet.",
   stop: "Arrêter la session",
-  fullItem: "Afficher tout",
   stopAll: "Arrêter tous les travaux",
   actions: "Actions de la session",
   stopError: "Impossible d’arrêter le travail.",
