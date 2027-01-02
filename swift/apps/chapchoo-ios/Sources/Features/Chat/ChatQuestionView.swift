@@ -6,6 +6,7 @@ struct ChatQuestionView: View {
   let busy: Bool
   let failure: String?
   let canRespond: Bool
+  var assignment: String? = nil
   let submit: (Chapchoo_Conversations_TypedAnswer) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var selected = ""
@@ -16,6 +17,7 @@ struct ChatQuestionView: View {
   var body: some View {
     NavigationStack {
       ChapchooSheetForm {
+        if let assignment { Text(assignment).font(.subheadline.weight(.semibold)) }
         if let problem = problem ?? failure { Text(problem).foregroundStyle(.secondary) }
         if !canRespond { Text("This request is no longer active.").foregroundStyle(.secondary) }
         Group {

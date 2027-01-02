@@ -30,9 +30,26 @@ test.beforeEach(async ({ page }) => {
       }),
   );
   await page.route(taskRpc, async (route) => {
-    expect(route.request().postDataJSON()).toMatchObject({
-      json: { operation: "list" },
-    });
+    const { json } = route.request().postDataJSON() as {
+      json: { operation: string };
+    };
+    if (json.operation === "work_approvals") {
+      return taskResponse(
+        route,
+        tasks.WorkSessionLiveApprovals.encode(
+          tasks.WorkSessionLiveApprovals.create(),
+        ).finish(),
+      );
+    }
+    if (json.operation === "work_get_limit") {
+      return taskResponse(
+        route,
+        tasks.WorkSessionLimitStatus.encode(
+          tasks.WorkSessionLimitStatus.create(),
+        ).finish(),
+      );
+    }
+    expect(json.operation).toBe("list");
     await taskResponse(
       route,
       tasks.AgentTaskPage.encode({ tasks: [], attention: 0 }).finish(),
@@ -1413,7 +1430,9 @@ test("Delete removes the queue item and invalidates only the earlier in-flight r
   expect(unexpected).toEqual([]);
 });
 
-test("opens a task report while the transcript is idle", async ({ page }) => {
+test("opens a task report while the transcript is idle", async ({
+  page,
+}, testInfo) => {
   await installChatChanges(page);
   // Storybook does not install the App Router's native History integration.
   await page.addInitScript(() => {
@@ -1434,11 +1453,268 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
     revision: 1n,
     state: tasks.AgentTaskState.AGENT_TASK_STATE_ACTIVE,
   });
+  const worker = tasks.WorkSessionRow.fromPartial({
+    sessionId: "cover-worker",
+    title: "Check the cover copy",
+    state: "RUNNING",
+    canStop: true,
+    canInstruct: true,
+  });
+  const body = new TextEncoder().encode(
+    JSON.stringify({
+      type: "text",
+      text:
+        "I checked the cover copy. " +
+        "Detailed findings. ".repeat(1900) +
+        "End of report.",
+    }) + "\n",
+  );
+  let listFailed = false;
+  let originalSessionFinished = false;
+  let instructionSettled = false;
+  let olderWindowAvailable = false;
+  let stopLookupFailed = false;
+  let approvalUnavailable = true;
+  let approvalLookups = 0;
+  function timelineField(name: string, value: unknown) {
+    const body = new TextEncoder().encode(JSON.stringify(value) + "\n");
+    return { name, body, totalBytes: BigInt(body.length) };
+  }
+  function reviewPlan(completed: boolean) {
+    return tasks.WorkSessionTimelineItem.fromPartial({
+      ordinal: 4n,
+      kind: "PLAN",
+      fields: [
+        timelineField("TOOL_OUTPUT", [
+          {
+            step: "Review the cover",
+            status: completed ? "completed" : "inProgress",
+          },
+        ]),
+      ],
+    });
+  }
+  function checkCommand(completed: boolean) {
+    const fields = [
+      timelineField("TITLE", "Check cover command"),
+      timelineField("TOOL_INPUT", { command: "check-cover" }),
+      timelineField("STATUS", completed ? "completed" : "in_progress"),
+    ];
+    if (completed) {
+      fields.push(
+        timelineField("TOOL_OUTPUT", {
+          aggregatedOutput: "Cover check passed",
+          exitCode: 0,
+        }),
+      );
+    }
+    return tasks.WorkSessionTimelineItem.fromPartial({
+      ordinal: 5n,
+      kind: "TOOL",
+      fields,
+    });
+  }
   await page.route(taskRpc, async (route) => {
     const payload = route.request().postDataJSON() as {
-      json: { operation: string };
+      json: { operation: string; payload: number[] };
     };
     switch (payload.json.operation) {
+      case "work_get_limit":
+        if (!stopLookupFailed) {
+          stopLookupFailed = true;
+          return route.fulfill({ status: 503, body: "Fixture offline" });
+        }
+        return taskResponse(
+          route,
+          tasks.WorkSessionLimitStatus.encode({
+            limit: 5,
+            isDefaultLimit: true,
+          }).finish(),
+        );
+      case "work_approvals":
+        approvalLookups += 1;
+        if (approvalUnavailable) {
+          return route.fulfill({
+            status: 500,
+            json: {
+              error: {
+                json: {
+                  message: "Approval service unavailable",
+                  code: -32603,
+                  data: {
+                    code: "INTERNAL_SERVER_ERROR",
+                    path: "computers.tasks.command",
+                    httpStatus: 500,
+                  },
+                },
+              },
+            },
+          });
+        }
+        return taskResponse(
+          route,
+          tasks.WorkSessionLiveApprovals.encode(
+            tasks.WorkSessionLiveApprovals.create(),
+          ).finish(),
+        );
+      case "work_list": {
+        if (!listFailed) {
+          listFailed = true;
+          return route.fulfill({ status: 503, body: "Fixture offline" });
+        }
+        const request = tasks.WorkSessionListRequest.decode(
+          Uint8Array.from(payload.json.payload),
+        );
+        expect(request).toMatchObject({
+          agentId: "agent",
+          taskId: "cover-task",
+        });
+        if (request.sessionsBefore) {
+          expect(request.sessionsBefore).toBe("cover-comparison");
+          return taskResponse(
+            route,
+            tasks.WorkSessionList.encode(
+              tasks.WorkSessionList.fromPartial({
+                sessions: [
+                  {
+                    sessionId: "cover-initial",
+                    title: "Inspect the original cover",
+                    state: originalSessionFinished ? "FINISHED" : "RUNNING",
+                  },
+                ],
+                limit: 5,
+                isDefaultLimit: true,
+                sessionCount: 3,
+              }),
+            ).finish(),
+          );
+        }
+        return taskResponse(
+          route,
+          tasks.WorkSessionList.encode({
+            sessions: [
+              worker,
+              tasks.WorkSessionRow.fromPartial({
+                sessionId: "cover-comparison",
+                title: "Compare the earlier cover",
+                state: "FINISHED",
+                canInstruct: true,
+              }),
+            ],
+            limit: 5,
+            isDefaultLimit: true,
+            coordination: [],
+            sessionCount: 3,
+            nextSessionsBefore: "cover-comparison",
+          }).finish(),
+        );
+      }
+      case "work_history": {
+        const request = tasks.WorkSessionTimelineRequest.decode(
+          Uint8Array.from(payload.json.payload),
+        );
+        expect(request.scope?.sessionId).toBe(worker.sessionId);
+        if (instructionSettled && request.before == null) {
+          return taskResponse(
+            route,
+            tasks.WorkSessionTimeline.encode(
+              tasks.WorkSessionTimeline.fromPartial({
+                session: worker,
+                items: Array.from({ length: 24 }, (_, index) => ({
+                  ordinal: BigInt(index + 6),
+                  kind: "ASSIGNMENT",
+                  instructionText: `Review note ${index + 1}.`,
+                })),
+                nextBefore: 6n,
+              }),
+            ).finish(),
+          );
+        }
+        if (instructionSettled) {
+          expect(request.before).toBe(6n);
+          if (!olderWindowAvailable) {
+            return route.fulfill({ status: 503, body: "Older field changed" });
+          }
+          return taskResponse(
+            route,
+            tasks.WorkSessionTimeline.encode(
+              tasks.WorkSessionTimeline.fromPartial({
+                items: [
+                  {
+                    ordinal: 2n,
+                    kind: "OWNER",
+                    instructionText: "Keep the headline.",
+                    instructionState: "UNCERTAIN",
+                    resendInstructionId: "cover-instruction",
+                  },
+                  {
+                    ordinal: 3n,
+                    kind: "ASSISTANT",
+                    fields: [
+                      timelineField("CONTENT", {
+                        type: "text",
+                        text: "The revised cover is ready.",
+                      }),
+                      timelineField("STATUS", "completed"),
+                    ],
+                  },
+                  reviewPlan(true),
+                  checkCommand(true),
+                ],
+              }),
+            ).finish(),
+          );
+        }
+        return taskResponse(
+          route,
+          tasks.WorkSessionTimeline.encode(
+            tasks.WorkSessionTimeline.fromPartial({
+              session: worker,
+              items: [
+                {
+                  ordinal: 1n,
+                  kind: "ASSIGNMENT",
+                  instructionText: "Check the cover.",
+                },
+                {
+                  ordinal: 2n,
+                  kind: "OWNER",
+                  instructionText: "Keep the headline.",
+                  instructionState: "PENDING",
+                },
+                {
+                  ordinal: 3n,
+                  kind: "ASSISTANT",
+                  fields: [
+                    {
+                      name: "CONTENT",
+                      body: new Uint8Array(),
+                      totalBytes: BigInt(body.length),
+                    },
+                    timelineField("STATUS", "in_progress"),
+                  ],
+                },
+                reviewPlan(false),
+                checkCommand(false),
+              ],
+            }),
+          ).finish(),
+        );
+      }
+      case "work_field": {
+        const { ordinal, offset } = tasks.WorkSessionTimelineMore.decode(
+          Uint8Array.from(payload.json.payload),
+        );
+        expect(ordinal).toBe(3n);
+        return taskResponse(
+          route,
+          tasks.WorkSessionTimelineField.encode({
+            name: "CONTENT",
+            body: body.slice(offset, offset + 32768),
+            totalBytes: BigInt(body.length),
+          }).finish(),
+        );
+      }
       case "list":
         return taskResponse(
           route,
@@ -1503,6 +1779,14 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
     "/iframe.html?id=chat-container-transport--task-report&viewMode=story",
   );
   await expect(page.locator("#message-shared-message")).toBeVisible();
+  await expect.poll(() => approvalLookups).toBeGreaterThan(0);
+  const retryApproval = page
+    .getByRole("alert")
+    .getByRole("button", { name: "Read again" });
+  await expect(retryApproval).toBeVisible();
+  approvalUnavailable = false;
+  await retryApproval.click();
+  await expect(retryApproval).toBeHidden();
   await page.evaluate(() => {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- The probe forwards the original receiver with call.
     const original = Element.prototype.scrollIntoView;
@@ -1516,7 +1800,89 @@ test("opens a task report while the transcript is idle", async ({ page }) => {
   const editor = page.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Keep typing");
   await page.getByRole("button", { name: /^Activity: / }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByRole("button", { name: "Stop all work" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Revise cover" }).click();
+  await expect(
+    page.getByText("Could not load the work session."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "More sessions" }).click();
+  const originalSession = page.getByRole("button", {
+    name: /Inspect the original cover/,
+  });
+  await expect(originalSession).toContainText("Running");
+  originalSessionFinished = true;
+  await notifyChatChange(page);
+  await expect(originalSession).toContainText("Finished");
+  const session = page.getByRole("button", { name: /Check the cover copy/ });
+  await expect(session.locator("[class*=harnessMark]")).toHaveCSS(
+    "width",
+    "20px",
+  );
+  await testInfo.attach("work-session-list", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await expect(
+    page.getByRole("button", { name: /Compare the earlier cover/ }),
+  ).toBeVisible();
+  await session.click();
+  await expect(page.locator('[data-author="ASSIGNMENT"]')).toContainText(
+    "Assignment",
+  );
+  await expect(page.locator('[data-author="OWNER"]')).toContainText(
+    "Keep the headline.",
+  );
+  const reply = page.locator('[data-author="ASSISTANT"]');
+  await expect(reply).toContainText("I checked the cover copy.");
+  await expect(reply).toContainText("End of report.");
+  await expect(page.getByText(/Plan · 0\/1/)).toBeVisible();
+  await page.getByText("Check cover command", { exact: true }).click();
+  await expect(
+    page.getByText("Cover check passed", { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Show full item" }),
+  ).toHaveCount(0);
+  await testInfo.attach("work-session-conversation", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    page.getByRole("button", { name: "Stop session" }),
+  ).toBeVisible();
+  await expect(reply).toContainText("I checked the cover copy.");
+  await testInfo.attach("work-session-narrow-web", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page).toHaveURL(/workSession=cover-worker/);
+  instructionSettled = true;
+  await notifyChatChange(page);
+  await expect(
+    page.getByText("Review note 24.", { exact: true }),
+  ).toBeVisible();
+  await expect(reply).toContainText("End of report.");
+  olderWindowAvailable = true;
+  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await expect(page.getByText(/Plan · 1\/1/)).toBeVisible();
+  await expect(reply).toContainText("The revised cover is ready.");
+  await expect(
+    page.getByText("Cover check passed", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Resend instruction" }),
+  ).toBeVisible();
+  await expect(page.locator('[data-author="OWNER"]')).toContainText(
+    "Outcome unconfirmed",
+  );
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(session).toBeVisible();
   await page.getByRole("button", { name: "Open the revised cover" }).click();
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.locator("body")).toHaveAttribute(

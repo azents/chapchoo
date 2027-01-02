@@ -56,11 +56,9 @@ import {
   useState,
 } from "react";
 import { desktopError } from "./desktop";
-import { agentTaskClient } from "@chapchoo/chat/agentTaskClient";
+import { useAgentTaskClient } from "./useAgentTaskClient";
 import { type TaskRoute } from "@chapchoo/chat/AgentTasks";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { invokeClient } from "./clientProtocol";
 import { connectionError, connectionErrorKind } from "./clientConnections";
 import type { RetainedChat } from "./readCache";
 import { remoteChat } from "./clientChat";
@@ -228,17 +226,7 @@ export function DesktopChat({
     renderedAt: Date.now(),
   }));
   const [opened, setOpened] = useState(false);
-  const tasks = useMemo(
-    () =>
-      agentTaskClient(async (operation, payload) => {
-        const args = { operation, payload: Array.from(payload) };
-        const data = scope
-          ? await invokeClient<number[]>(scope, "desktop_task_call", args)
-          : await invoke<number[]>("desktop_local_task_call", args);
-        return Uint8Array.from(data);
-      }),
-    [scope],
-  );
+  const tasks = useAgentTaskClient(scope);
   const [taskRoute, navigateTask] = useState<TaskRoute>({ page: "preview" });
   const [taskUpdates, setTaskUpdates] = useState(0);
   useEffect(() => {
@@ -476,6 +464,11 @@ export function DesktopChat({
   };
   const notificationCopy = nativeNotificationCopy(locale);
   const [replyToResend, setReplyToResend] = useState<string>();
+  const workApproval =
+    notification?.conversationId === conversationId &&
+    notification?.permissionId?.startsWith("work-")
+      ? notification.permissionId
+      : undefined;
   const nativeNotification = useNativeNotification({
     host: scope,
     agentId: agent.id,
@@ -484,7 +477,7 @@ export function DesktopChat({
     ready: reader.read === "ready" && messages.read === "ready",
     activityReady: reader.currentActivity,
     writable: canSend,
-    notification,
+    notification: workApproval ? undefined : notification,
     clear: clearNotification,
     region: messages.region,
     records: region.records,
@@ -1087,6 +1080,11 @@ export function DesktopChat({
         copy={copy}
         locale={locale}
         notifications={notifications}
+        workApprovalNotification={
+          workApproval && notification?.conversationId === conversationId
+            ? { id: workApproval, handled: clearNotification }
+            : undefined
+        }
         basePath=""
         detailLink={{ href: `#${agent.handle}`, onClick: openDetails }}
         attachmentAccess={
@@ -1103,7 +1101,8 @@ export function DesktopChat({
         taskSheet={{
           client: tasks,
           route: taskRoute,
-          navigate: navigateTask,
+          localMac: !scope,
+          navigate: (route) => navigateTask(route),
           update: taskUpdates,
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           formatError: scope ? connectionError : desktopError,

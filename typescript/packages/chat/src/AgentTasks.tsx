@@ -10,18 +10,22 @@ import {
   AgentTaskRecurrence as Recurrence,
   AgentTaskState,
 } from "@chapchoo/rpc-client/wire/computers";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { NavigationIcon } from "@chapchoo/ui/NavigationIcon";
 import classes from "./AgentTasks.module.css";
 import { LoadingFeedback, RetryNotice } from "@chapchoo/ui/Feedback";
 import { affects, useChanges } from "./changes";
 import { readTaskDocument } from "./agentTaskClient";
+import { WorkSessionList } from "./WorkSessionList";
+import { WorkSessionView } from "./WorkSessionView";
+import { workSessionCopy } from "./workSessionCopy";
 import { ConversationMarkdown } from "./components/ConversationMarkdown";
 import type {
   AgentTaskActivity,
   AgentTaskPage,
   AgentTaskSummary,
   AgentTaskSchedule,
+  WorkSessionRow,
 } from "@chapchoo/rpc-client/wire/computers";
 import type { ReactElement } from "react";
 import type { AgentTaskClient, AgentTaskSnapshot } from "./agentTaskClient";
@@ -39,22 +43,35 @@ export type TaskChatFocus = {
 
 export type TaskRoute =
   | { page: "preview" | "list" }
-  | { page: "detail"; id: string; from: "preview" | "list" };
+  | {
+      page: "detail";
+      id: string;
+      from: "preview" | "list";
+      sessionId?: string;
+    };
 export interface TaskSheet {
   route: TaskRoute;
-  navigate: (route: TaskRoute) => void;
+  navigate: (route: TaskRoute, replace?: boolean) => void;
   client: AgentTaskClient;
   timeZone: string;
+  localMac?: boolean;
   update?: number;
   formatError?: (error: unknown) => string;
   openChat: (context?: TaskChatFocus) => void;
 }
 
+type WorkSessionAgent = { name: string; assetKey: string; basePath?: string };
+
 interface AgentTasksProps {
+  workSessionAgent: WorkSessionAgent;
+  workSessionId?: string;
+  openWorkSession?: (session: WorkSessionRow) => void;
+  closeUnsupportedWorkSession?: () => void;
   agentId: string;
   client: AgentTaskClient;
   locale: string;
   timeZone: string;
+  localMac?: boolean;
   selected?: string;
   preview: boolean;
   showAll: () => void;
@@ -176,8 +193,10 @@ export function AgentTasks({
   sheet,
   agentId,
   locale,
+  workSessionAgent,
 }: {
   sheet: TaskSheet;
+  workSessionAgent: WorkSessionAgent;
   agentId: string;
   locale: string;
 }): ReactElement {
@@ -186,6 +205,16 @@ export function AgentTasks({
   const from = route.page === "detail" ? route.from : route.page;
   const props: AgentTasksProps = {
     ...rest,
+    workSessionId: route.page === "detail" ? route.sessionId : undefined,
+    openWorkSession:
+      route.page === "detail"
+        ? (session) => navigate({ ...route, sessionId: session.sessionId })
+        : undefined,
+    closeUnsupportedWorkSession:
+      route.page === "detail"
+        ? () => navigate({ ...route, sessionId: undefined }, true)
+        : undefined,
+    workSessionAgent,
     agentId,
     locale,
     selected,
@@ -449,7 +478,51 @@ function useTaskScreen({
 }
 
 function TaskScreen(props: AgentTasksProps): ReactElement {
-  return <TaskPresentation {...useTaskScreen(props)} />;
+  const task = useTaskScreen(props);
+  const [revision, setRevision] = useState(0);
+  const changes = useChanges();
+  useEffect(
+    () =>
+      changes?.observe((change) => {
+        if (affects(change, props.agentId)) setRevision((value) => value + 1);
+      }),
+    [changes, props.agentId],
+  );
+  const sessionId = props.workSessionId;
+  const scope = useMemo(
+    () =>
+      props.selected && sessionId
+        ? {
+            task: { taskId: props.selected, agentId: props.agentId },
+            sessionId,
+          }
+        : undefined,
+    [props.selected, props.agentId, sessionId],
+  );
+  if (scope && props.client.work) {
+    return (
+      <WorkSessionView
+        key={sessionId}
+        scope={scope}
+        client={props.client.work}
+        agent={props.workSessionAgent}
+        localMac={props.localMac}
+        onUnsupported={props.closeUnsupportedWorkSession}
+        locale={props.locale}
+        copy={workSessionCopy(props.locale)}
+        change={revision}
+      />
+    );
+  }
+  return (
+    <TaskPresentation
+      {...task}
+      workClient={props.client.work}
+      agentId={props.agentId}
+      basePath={props.workSessionAgent.basePath}
+      openSession={props.openWorkSession}
+    />
+  );
 }
 
 function TaskPresentation({
@@ -473,7 +546,16 @@ function TaskPresentation({
   appendTasks,
   appendActivity,
   showHandover,
-}: ReturnType<typeof useTaskScreen>): ReactElement {
+  workClient,
+  agentId,
+  openSession,
+  basePath,
+}: ReturnType<typeof useTaskScreen> & {
+  workClient: AgentTaskClient["work"];
+  agentId: string;
+  basePath?: string;
+  openSession?: (session: WorkSessionRow) => void;
+}): ReactElement {
   if (load.kind === "loading")
     return <LoadingFeedback message={copy.loading} />;
   if (load.kind === "error")
@@ -671,6 +753,17 @@ function TaskPresentation({
         <div className={classes.block}>
           <ConversationMarkdown text={data.working} />
         </div>
+      )}
+      {workClient && openSession && (
+        <WorkSessionList
+          key={summary.taskId}
+          agentId={agentId}
+          taskId={summary.taskId}
+          locale={locale}
+          client={workClient}
+          openSession={openSession}
+          basePath={basePath}
+        />
       )}
       {activity.schedules.length > 0 && (
         <div className={classes.block}>

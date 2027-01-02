@@ -129,6 +129,7 @@ pub struct ResolvedRoute {
     pub component: ComponentRoute,
     pub control: ControlRegistration,
     pub input_epoch: crate::OwnerInputEpoch,
+    pub work_sessions: bool,
 }
 #[derive(diesel::QueryableByName)]
 pub(crate) struct DatabaseClock {
@@ -559,6 +560,7 @@ impl Store {
                 component: route,
                 control,
                 input_epoch: crate::OwnerInputEpoch::Legacy,
+                work_sessions: false,
             }))
         })
     }

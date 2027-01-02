@@ -25,6 +25,7 @@ pub(super) struct Delegation {
 #[serde(deny_unknown_fields)]
 pub(super) struct Inspection {
     task_id: String,
+    before: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,10 +102,23 @@ impl Tool {
                 )
             }
             Self::Inspect(v) => {
-                let sessions = conversation
-                    .inspect_work_sessions(route, &v.task_id)
+                const PAGE_SIZE: u16 = 24;
+                let mut sessions = conversation
+                    .inspect_work_sessions(
+                        route,
+                        &v.task_id,
+                        v.before.as_deref(),
+                        i64::from(PAGE_SIZE) + 1,
+                    )
                     .await?;
-                ("Work sessions retrieved.", json!({"sessions":sessions}))
+                let page_size = usize::from(PAGE_SIZE);
+                let next_before =
+                    (sessions.len() > page_size).then(|| sessions[page_size - 1].id.clone());
+                sessions.truncate(page_size);
+                (
+                    "Work sessions retrieved.",
+                    json!({"sessions":sessions,"next_before":next_before}),
+                )
             }
             Self::Instruct(v) => {
                 let text = ConversationText::parse(v.text.clone())
@@ -117,6 +131,7 @@ impl Tool {
                             session: &v.session_id,
                             request_id: &v.request_id,
                             text: &text,
+                            replaces: None,
                         },
                     )
                     .await?;
@@ -172,8 +187,8 @@ pub(super) fn definitions() -> [Value; 4] {
         ),
         define(
             INSPECT_WORK_TOOL,
-            "Read the existing work sessions and current execution state for a Task.",
-            json!({"task_id":text()}),
+            "Read existing work sessions and execution state for a Task. Pass the returned next_before value as before to read older sessions.",
+            json!({"task_id":text(),"before":text()}),
             &["task_id"],
         ),
         define(

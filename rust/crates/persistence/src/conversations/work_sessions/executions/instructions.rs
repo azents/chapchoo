@@ -7,6 +7,7 @@ pub struct WorkInstructionDraft<'a> {
     pub session: &'a str,
     pub request_id: &'a str,
     pub text: &'a ConversationText,
+    pub replaces: Option<&'a str>,
 }
 
 pub struct WorkInstruction {
@@ -35,6 +36,8 @@ struct InstructionRow {
     text: String,
     #[diesel(sql_type = Text)]
     author: String,
+    #[diesel(sql_type = Nullable<IdentitySql>)]
+    replacement_for: Option<EntityId>,
 }
 
 enum Author<'a> {
@@ -75,13 +78,20 @@ impl Store {
     ) -> Result<String, StoreError> {
         if !(1..=128).contains(&draft.request_id.len())
             || !draft.request_id.bytes().all(|byte| byte.is_ascii_graphic())
-            || draft.text.as_str().len() > 16 * 1024
+            || draft.text.as_str().len() > WORK_SESSION_WIRE_CONTENT_BYTES
         {
             return Err(StoreError::InvalidInput);
         }
         let agent = EntityId::from_dto(EntityKind::Agent, draft.task.agent_id)?;
         let task = EntityId::from_dto(EntityKind::AgentTask, draft.task.task_id)?;
         let session = EntityId::from_dto(EntityKind::WorkSession, draft.session)?;
+        let replaces = draft
+            .replaces
+            .map(|id| EntityId::from_dto(EntityKind::WorkSessionInstruction, id))
+            .transpose()?;
+        if replaces.is_some() && !matches!(writer, Author::Owner { .. }) {
+            return Err(StoreError::InvalidInput);
+        }
         operation!(self, notify Agent(draft.task.agent_id), |connection, dialect| {
             let author = match writer {
                 Author::Owner { actor, now } => {
@@ -110,7 +120,7 @@ impl Store {
             .ok_or(StoreError::NotFound)?;
 
             let existing = diesel::sql_query(dialect.query(
-                "SELECT id,text,author FROM work_session_instructions
+                "SELECT id,text,author,replacement_for FROM work_session_instructions
                  WHERE session_id=? AND author=? AND request_id=?",
             ))
             .bind::<IdentitySql, _>(session)
@@ -120,17 +130,61 @@ impl Store {
             .await
             .optional()?;
             if let Some(existing) = existing {
-                if existing.text != draft.text.as_str() {
+                if existing.text != draft.text.as_str() || existing.replacement_for != replaces {
                     return Err(StoreError::Conflict);
                 }
                 return Ok(existing.id.to_dto(EntityKind::WorkSessionInstruction));
             }
+            if let Some(original) = replaces {
+                let original = diesel::sql_query(dialect.query(
+                    "SELECT i.id,i.text,i.author,i.replacement_for
+                     FROM work_session_instructions i
+                     WHERE i.id=? AND i.session_id=? AND i.author='OWNER' AND i.state='UNCERTAIN'
+                       AND NOT EXISTS (SELECT 1 FROM work_session_instructions replacement
+                                       WHERE replacement.replacement_for=i.id)",
+                ))
+                .bind::<IdentitySql, _>(original)
+                .bind::<IdentitySql, _>(session)
+                .get_result::<InstructionRow>(connection)
+                .await
+                .optional()?
+                .ok_or(StoreError::InvalidTransition)?;
+                if original.text != draft.text.as_str() { return Err(StoreError::Conflict); }
+            }
+
+            if let Author::Agent(route) = writer {
+                allow_main_delegation!(connection, dialect, agent, route.main_conversation_id);
+            }
+            let writable = diesel::sql_query(dialect.query(
+                "SELECT ((t.state='ACTIVE' OR COALESCE(e.state='RUNNING',FALSE)) AND (e.id IS NULL
+                         OR (e.state IN ('RESERVED','STARTING','RUNNING') AND e.stop_requested_at IS NULL)
+                         OR (e.state IN ('FINISHED','FAILED','STOPPED') AND resume.id IS NOT NULL)
+                         OR (? AND e.state IN ('UNCERTAIN','INTERRUPTED') AND resume.id IS NOT NULL))) AS ready
+                 FROM work_sessions s JOIN work_session_assignments a ON a.id=s.assignment_id
+                 JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
+                 LEFT JOIN work_session_executions e ON e.id=(
+                   SELECT w.id FROM work_session_executions w WHERE w.session_id=s.id
+                   ORDER BY w.attempt DESC LIMIT 1
+                 )
+                 LEFT JOIN work_session_executions resume ON resume.id=(
+                   SELECT w.id FROM work_session_executions w
+                   WHERE w.session_id=s.id AND w.thread_id IS NOT NULL
+                   ORDER BY w.attempt DESC LIMIT 1
+                 )
+                 WHERE s.id=?",
+            ))
+            .bind::<diesel::sql_types::Bool, _>(replaces.is_some())
+            .bind::<IdentitySql, _>(session)
+            .get_result::<crate::conversations::authority::InputReadiness>(connection)
+            .await?;
+            if !writable.ready { return Err(StoreError::InvalidTransition); }
 
             let now = crate::directory::database_now!(connection, dialect);
             let instruction = EntityId::generate(now)?;
             diesel::sql_query(dialect.query(
                 "INSERT INTO work_session_instructions
-                 (id,session_id,author,request_id,text,state,accepted_at) VALUES (?,?,?,?,?,'PENDING',?)",
+                 (id,session_id,author,request_id,text,state,accepted_at,replacement_for)
+                 VALUES (?,?,?,?,?,'PENDING',?,?)",
             ))
             .bind::<IdentitySql, _>(instruction)
             .bind::<IdentitySql, _>(session)
@@ -138,8 +192,11 @@ impl Store {
             .bind::<Text, _>(draft.request_id)
             .bind::<Text, _>(draft.text.as_str())
             .bind::<BigInt, _>(now)
+            .bind::<Nullable<IdentitySql>, _>(replaces)
             .execute(connection)
             .await?;
+            super::timeline::append_timeline_entry!(connection, dialect, session, author,
+                instruction.to_dto(EntityKind::WorkSessionInstruction), Some(instruction));
             diesel::sql_query(dialect.query("UPDATE work_sessions SET starts_stopped_at=NULL WHERE id=?"))
                 .bind::<IdentitySql, _>(session)
                 .execute(connection)
@@ -178,7 +235,7 @@ impl Store {
                 return Ok(None);
             }
             let Some(input) = diesel::sql_query(dialect.query(
-                "SELECT id,text,author FROM work_session_instructions WHERE session_id=? AND state='PENDING'
+                "SELECT id,text,author,replacement_for FROM work_session_instructions WHERE session_id=? AND state='PENDING'
                  ORDER BY CASE WHEN author='OWNER' THEN 0 ELSE 1 END,accepted_at,id LIMIT 1",
             ))
             .bind::<IdentitySql, _>(worker.session_id)
@@ -243,9 +300,10 @@ impl Store {
                 WorkInboxOutcome::Uncertain => "UNCERTAIN",
             };
             let settled = diesel::sql_query(dialect.query(
-                "UPDATE work_session_instructions SET state=?
+                "UPDATE work_session_instructions
+                 SET state=CASE WHEN state='DELIVERED' THEN state ELSE ? END
                  WHERE id=? AND generation_id=? AND session_id=?
-                 AND (state=? OR state='POSSIBLE' OR (state='UNCERTAIN' AND ?='DELIVERED'))",
+                 AND (state=? OR state IN ('POSSIBLE','DELIVERED') OR (state='UNCERTAIN' AND ?='DELIVERED'))",
             ))
             .bind::<Text, _>(state)
             .bind::<IdentitySql, _>(instruction)

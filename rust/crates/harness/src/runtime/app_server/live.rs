@@ -553,6 +553,14 @@ impl Ingress {
                     &root.target,
                 )?
             }
+            "turn/plan/updated" if self.worker => {
+                self.observations.with_work(|turn| {
+                    if turn.is_some() && frame["params"]["turnId"].as_str() == turn {
+                        self.capture.append(raw, None)?;
+                    }
+                    Ok(())
+                })?;
+            }
             "item/started" | "item/completed" | "item/agentMessage/delta" => {
                 if super::voice_capture::is_native_delegation(&frame["params"]["item"])
                     || super::voice_capture::is_private_work_tool(&frame["params"]["item"])

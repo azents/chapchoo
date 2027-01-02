@@ -4,9 +4,9 @@ import { useMemo } from "react";
 import { trpc } from "@/shared/rpc/client";
 import type { TaskRoute } from "@chapchoo/chat/AgentTasks";
 
-export function useAgentTasksContainer() {
+export function useAgentTaskClient(): ReturnType<typeof agentTaskClient> {
   const { client: rpc } = trpc.useUtils();
-  const client = useMemo(
+  return useMemo(
     () =>
       agentTaskClient(async (operation, payload) =>
         Uint8Array.from(
@@ -18,15 +18,27 @@ export function useAgentTasksContainer() {
       ),
     [rpc],
   );
+}
 
+export function useAgentTasksContainer() {
+  const client = useAgentTaskClient();
   const params = useSearchParams();
   const id = params.get("task");
+  const sessionId = params.get("workSession");
   const from = params.get("tasks") === "list" ? "list" : "preview";
-  const route: TaskRoute = id ? { page: "detail", id, from } : { page: from };
+  const route: TaskRoute = id
+    ? {
+        page: "detail",
+        id,
+        from,
+        ...(sessionId ? { sessionId } : {}),
+      }
+    : { page: from };
   function navigate(next: TaskRoute, replace = false, report?: string): void {
     const url = new URL(window.location.href);
     url.searchParams.delete("task");
     url.searchParams.delete("tasks");
+    url.searchParams.delete("workSession");
     if (
       next.page === "list" ||
       (next.page === "detail" && next.from === "list")
@@ -35,6 +47,9 @@ export function useAgentTasksContainer() {
     }
     if (next.page === "detail") {
       url.searchParams.set("task", next.id);
+      if (next.sessionId) {
+        url.searchParams.set("workSession", next.sessionId);
+      }
     }
     url.hash = report ? "message-" + encodeURIComponent(report) : "";
     if (replace) {

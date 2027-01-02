@@ -10,7 +10,7 @@ CREATE TABLE work_session_instructions (
     text TEXT NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('PENDING','POSSIBLE','DELIVERED','FAILED','UNCERTAIN','STOPPED')),
     generation_id UUID REFERENCES work_session_executions(id) ON DELETE CASCADE,
-    replacement_for UUID REFERENCES work_session_instructions(id) ON DELETE CASCADE,
+    replacement_for UUID UNIQUE REFERENCES work_session_instructions(id) ON DELETE CASCADE,
     accepted_at BIGINT NOT NULL,
     UNIQUE(session_id,author,request_id),
     CHECK(state NOT IN ('POSSIBLE','DELIVERED','UNCERTAIN') OR generation_id IS NOT NULL)

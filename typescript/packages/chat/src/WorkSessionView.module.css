@@ -1,0 +1,110 @@
+.item {
+  display: grid;
+  gap: var(--mantine-spacing-xs);
+  overflow-wrap: anywhere;
+}
+
+.item[data-author="OWNER"] {
+  width: fit-content;
+  max-width: 85%;
+  margin-inline-start: auto;
+}
+
+.ownerBubble {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+  background: var(--mantine-color-default-hover);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+}
+
+.tool {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+}
+
+.tool summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.tool pre {
+  white-space: pre-wrap;
+}
+.planSteps {
+  list-style: none;
+  padding-inline: 0;
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--mantine-color-body);
+  padding-block: var(--mantine-spacing-xs);
+}
+
+.compose {
+  position: sticky;
+  bottom: 0;
+  background: var(--mantine-color-body);
+  padding-block: var(--mantine-spacing-sm);
+  display: grid;
+  gap: var(--mantine-spacing-sm);
+}
+
+.compose button {
+  justify-self: end;
+}
+
+.sessionRows {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--mantine-color-default);
+  overflow: hidden;
+}
+
+.sessionRow {
+  min-height: 44px;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  width: 100%;
+}
+
+.sessionRow + .sessionRow {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.sessionRow:focus-visible {
+  outline-offset: -2px;
+}
+
+.rowStatus {
+  max-width: 32%;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.sessionRow:hover {
+  background: var(--mantine-color-default-hover);
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.senderAvatar {
+  width: 24px;
+  height: 24px;
+}
+
+.harnessMark {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  background: currentColor;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+}

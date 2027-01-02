@@ -103,9 +103,13 @@ async function connectMcp(servers) {
   const catalog = await client.listTools();
   const expectedTools = [
     "change_task",
+    "delegate_work",
     "hang_up",
+    "inspect_work_sessions",
+    "instruct_work_session",
     "list_tasks",
     "read_task",
+    "recover_work_session",
     "save_task",
     "schedule_task",
     "send",

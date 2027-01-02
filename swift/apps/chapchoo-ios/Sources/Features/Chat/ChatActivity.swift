@@ -566,17 +566,25 @@ private func readRecordField(
 private func decodeQuestion(
   _ request: Chapchoo_Conversations_LiveRequest, bytes: Data, session: String
 ) throws -> LiveChatQuestion.Content {
+  try decodeLiveQuestion(request.kind, bytes: bytes, session: session)
+}
+
+func decodeLiveQuestion(
+  _ kind: Chapchoo_Conversations_RequestKind, bytes: Data, session: String?
+) throws -> LiveChatQuestion.Content {
   guard let first = bytes.split(separator: 10).last else { throw ClientFailure.invalidResponse }
   let decoder = JSONDecoder()
-  switch request.kind {
+  switch kind {
   case .permission:
     let value = try decoder.decode(LiveChatQuestion.Permission.self, from: Data(first))
-    guard value.sessionId == session, Set(value.options.map(\.id)).count == value.options.count
+    guard session == nil || value.sessionId == session,
+      Set(value.options.map(\.id)).count == value.options.count
     else { throw ClientFailure.invalidResponse }
     return .permission(value)
   case .form:
     let value = try decoder.decode(LiveChatQuestion.Form.self, from: Data(first))
-    guard value.sessionId == session, value.requestedSchema.properties.count <= 64,
+    guard session == nil || value.sessionId == session,
+      value.requestedSchema.properties.count <= 64,
       (value.requestedSchema.required ?? []).allSatisfy({
         guard let kind = value.requestedSchema.properties[$0]?.type else { return false }
         return kind != .unsupported

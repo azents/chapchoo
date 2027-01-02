@@ -256,3 +256,96 @@ impl Store {
         })
     }
 }
+
+#[derive(diesel::QueryableByName)]
+struct AllStop {
+    #[diesel(sql_type = Nullable<IdentitySql>)]
+    stop_id: Option<EntityId>,
+}
+
+impl Store {
+    pub async fn accept_agent_all_work_stop<'a>(
+        &self,
+        actor: impl Into<crate::OwnerAdmission<'a>>,
+        agent_id: &str,
+        request: &str,
+        now: i64,
+    ) -> Result<Option<ConversationStopAdmission>, StoreError> {
+        request_id(request)?;
+        let actor = actor.into();
+        let agent = EntityId::from_dto(EntityKind::Agent, agent_id)?;
+        operation!(self, notify Agent(agent_id), |connection, dialect| {
+            let owner = super::authority::product_owned_agent!(
+                self, connection, dialect, actor, agent, now
+            );
+            let prior = diesel::sql_query(dialect.query(
+                "SELECT stop_id FROM agent_all_work_stops WHERE agent_id=? AND request_id=?",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Text, _>(request)
+            .get_result::<AllStop>(connection)
+            .await
+            .optional()?;
+            if let Some(prior) = prior {
+                let Some(stop_id) = prior.stop_id else { return Ok(None); };
+                let row = diesel::sql_query(dialect.query("SELECT * FROM conversation_stops WHERE id=?"))
+                    .bind::<IdentitySql, _>(stop_id)
+                    .get_result::<StopRow>(connection)
+                    .await?;
+                return Ok(Some(ConversationStopAdmission::Existing(row.receipt()?)));
+            }
+            super::work_sessions::executions::stop::freeze_agent_workers!(connection, dialect, agent);
+            let conversation_id = diesel::sql_query(dialect.query(
+                "SELECT conversation_id AS id FROM agent_conversations WHERE agent_id=?",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .get_result::<super::authority::LockedTeam>(connection)
+            .await
+            .optional()?
+            .map(|row| row._id);
+            let mut receipt = None;
+            let mut stop_id = None;
+            if let Some(id) = conversation_id
+                && let Some(observed) = super::native_state::native_state!(connection, dialect, id)
+                && super::authority::current_agent_execution!(connection, dialect, owner.computer_id, agent)
+                    == Some(observed.execution_id)
+            {
+                let native = observed.observation()?;
+                if let Some(work) = native.work_id
+                    && super::delivery::current(&conversation!(connection, dialect, id), agent, &native.target).is_ok()
+                {
+                    let operation = EntityId::generate(now)?;
+                    // Reserve a separate request identity from the main-only stop command.
+                    let operation_request = format!("all-{}", operation.to_dto(EntityKind::ConversationOperation));
+                    diesel::sql_query(dialect.query(
+                        "INSERT INTO conversation_stops(id,conversation_id,execution_id,request_id,
+                           source_snapshot,native_session_id,work_id,stop_state)
+                         VALUES(?,?,?,?,?,?,?,'POSSIBLE')",
+                    ))
+                    .bind::<IdentitySql, _>(operation)
+                    .bind::<IdentitySql, _>(id)
+                    .bind::<IdentitySql, _>(observed.execution_id)
+                    .bind::<Text, _>(&operation_request)
+                    .bind::<Text, _>(native.target.snapshot.as_str())
+                    .bind::<Text, _>(native.target.native_session.as_str())
+                    .bind::<Text, _>(work)
+                    .execute(connection)
+                    .await?;
+                    receipt = Some(ConversationStopAdmission::Accepted(
+                        stop!(connection, dialect, id, operation).receipt()?,
+                    ));
+                    stop_id = Some(operation);
+                }
+            }
+            diesel::sql_query(dialect.query(
+                "INSERT INTO agent_all_work_stops(agent_id,request_id,stop_id) VALUES (?,?,?)",
+            ))
+            .bind::<IdentitySql, _>(agent)
+            .bind::<Text, _>(request)
+            .bind::<Nullable<IdentitySql>, _>(stop_id)
+            .execute(connection)
+            .await?;
+            Ok(receipt)
+        })
+    }
+}

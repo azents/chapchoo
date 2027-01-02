@@ -71,7 +71,9 @@ impl ConversationService {
         draft: &ConversationInputPreparation<'_>,
     ) -> Result<ConversationPreparationAdmission, ServiceError> {
         let instructions = Self::required_session_instructions()?;
-        let tools = crate::ConversationToolBackend::catalog_definition()?;
+        let tools = crate::ConversationToolBackend::catalog_definition_with_delegation(
+            route.work_sessions,
+        )?;
         Ok(self
             .store
             .queued_begin_configured_input_preparation(

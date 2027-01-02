@@ -295,7 +295,7 @@ private final class AgentTaskDetailModel {
     self.taskID = taskID
   }
 
-  private var task: Chapchoo_Computers_AgentTaskRequest {
+  var task: Chapchoo_Computers_AgentTaskRequest {
     var request = Chapchoo_Computers_AgentTaskRequest()
     request.agentID = agent.id
     request.taskID = taskID
@@ -490,6 +490,7 @@ private struct AgentTaskDetailView: View {
       if let document = model.document {
         MarkdownContent(source: document.text).frame(maxWidth: .infinity, alignment: .leading)
       }
+      WorkSessionLinks(active: model.active, task: model.task, agent: model.agent)
       schedules(activity.schedules)
       runs(task, activity: activity)
       if snapshot.detail.hasHandover_p {

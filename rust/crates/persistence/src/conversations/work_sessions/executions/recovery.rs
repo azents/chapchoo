@@ -51,7 +51,6 @@ impl Store {
         if !(1..=128).contains(&draft.request_id.len())
             || !draft.request_id.bytes().all(|byte| byte.is_ascii_graphic())
             || draft.safe_repeat_reason.trim().is_empty()
-            || draft.safe_repeat_reason.len() > 2048
             || draft.safe_repeat_reason.contains('\0')
         {
             return Err(StoreError::InvalidInput);
@@ -68,7 +67,7 @@ impl Store {
                  JOIN agent_tasks t ON t.id=a.task_id AND t.agent_id=a.agent_id
                  LEFT JOIN work_session_executions e ON e.id=(
                    SELECT x.id FROM work_session_executions x WHERE x.session_id=s.id
-                   ORDER BY x.lease_until DESC,x.id DESC LIMIT 1
+                   ORDER BY x.attempt DESC LIMIT 1
                  )
                  WHERE s.id=? AND a.agent_id=? AND a.task_id=?",
             ))
@@ -127,6 +126,7 @@ impl Store {
             .bind::<Text, _>(draft.safe_repeat_reason)
             .execute(connection)
             .await?;
+            timeline::project_assignment!(connection, dialect, replacement);
             Ok(replacement.to_dto(EntityKind::WorkSession))
         })
     }

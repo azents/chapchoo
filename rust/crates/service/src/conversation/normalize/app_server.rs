@@ -43,6 +43,41 @@ struct Part {
     text: Option<String>,
 }
 
+pub(super) fn plan(
+    raw: &str,
+    native: &NativeConversationId,
+) -> Result<Record, NativeNormalizationError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Plan<'a> {
+        thread_id: &'a str,
+        turn_id: &'a str,
+        plan: Vec<Step>,
+    }
+    #[derive(Deserialize, Serialize)]
+    struct Step {
+        step: String,
+        status: StepStatus,
+    }
+    #[derive(Deserialize, Serialize)]
+    #[serde(rename_all = "camelCase")]
+    enum StepStatus {
+        Pending,
+        InProgress,
+        Completed,
+    }
+    let plan: Plan<'_> =
+        serde_json::from_str(raw).map_err(|_| NativeNormalizationError::InvalidEvent)?;
+    if plan.thread_id != native.as_str() {
+        return Err(NativeNormalizationError::WrongSession);
+    }
+    Ok(record(
+        Kind::Plan,
+        &key(plan.turn_id, "@work-plan")?,
+        vec![replace(Field::ToolOutput, &plan.plan)?],
+    ))
+}
+
 /// Project into the existing permission question shape used by the browser and
 /// answer validator. Only the original wire frame enters the raw capture lane.
 pub(super) fn permission(

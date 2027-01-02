@@ -17,6 +17,7 @@ use url::Url;
 mod github;
 mod integrations;
 mod tasks;
+mod work_sessions;
 pub use github::GitHubScopeSource;
 pub use github::{
     GitHubAppDeviceState, GitHubAppDeviceView, GitHubConnectionError, GitHubDeviceStart,

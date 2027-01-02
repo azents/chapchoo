@@ -199,6 +199,8 @@ struct ChatWorkView: View {
             openTaskChat(reference)
             dismiss()
           }
+          StopAllAgentWorkButton(active: active, agentID: snapshot.record.agent.id)
+            .id(snapshot.record.agent.id)
           if !active.isMac {
             ComputerOverview(computer: snapshot.record.computer, busy: changingComputer) {
               computerAction = $0

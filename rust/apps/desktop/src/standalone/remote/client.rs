@@ -122,6 +122,87 @@ impl LocalAgents for Client {
             .await
     }
 
+    async fn list_work_sessions(
+        &self,
+        request: Request<wire::WorkSessionListRequest>,
+    ) -> Result<Response<wire::WorkSessionList>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .list_work_sessions(request)
+            .await
+    }
+
+    async fn work_session_history(
+        &self,
+        request: Request<wire::WorkSessionTimelineRequest>,
+    ) -> Result<Response<wire::WorkSessionTimeline>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .work_session_history(request)
+            .await
+    }
+
+    async fn read_work_session_field(
+        &self,
+        request: Request<wire::WorkSessionTimelineMore>,
+    ) -> Result<Response<wire::WorkSessionTimelineField>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .read_work_session_field(request)
+            .await
+    }
+
+    async fn instruct_work_session(
+        &self,
+        request: Request<wire::WorkSessionOwnerInstruction>,
+    ) -> Result<Response<wire::WorkSessionInstructionReceipt>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .instruct_work_session(request)
+            .await
+    }
+
+    async fn stop_work_session(
+        &self,
+        request: Request<wire::WorkSessionOwnerStop>,
+    ) -> Result<Response<()>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .stop_work_session(request)
+            .await
+    }
+
+    async fn get_work_session_limit(
+        &self,
+        request: Request<wire::AgentRequest>,
+    ) -> Result<Response<wire::WorkSessionLimitStatus>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .get_work_session_limit(request)
+            .await
+    }
+
+    async fn set_work_session_limit(
+        &self,
+        request: Request<wire::WorkSessionOwnerLimit>,
+    ) -> Result<Response<wire::WorkSessionLimitStatus>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .set_work_session_limit(request)
+            .await
+    }
+
+    async fn work_session_approvals(
+        &self,
+        request: Request<wire::WorkSessionApprovalQuery>,
+    ) -> Result<Response<wire::WorkSessionLiveApprovals>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .work_session_approvals(request)
+            .await
+    }
+
+    async fn answer_work_session(
+        &self,
+        request: Request<wire::WorkSessionOwnerAnswer>,
+    ) -> Result<Response<()>, Status> {
+        chapchoo_rpc::TaskClient::new(&self.0.computers, (&self.0.owner).into())
+            .answer_work_session(request)
+            .await
+    }
+
     async fn read_task_document(
         &self,
         request: Request<wire::AgentTaskDocumentRequest>,

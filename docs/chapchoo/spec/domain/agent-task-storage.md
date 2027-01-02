@@ -132,8 +132,11 @@ and handover at a specific revision and renders them as read-only Markdown.
 
 Detail links can open a confirmed report or Full History while preserving the
 composer draft. The owner requests task changes in ordinary Chat. Owner clients have read-only access.
-The shared RPC adapter denies lifecycle changes and execution commands. Approvals, ordinary questions and
-connection recovery retain their existing Chat surfaces.
+The shared RPC adapter denies task lifecycle changes and task execution commands.
+Approvals, ordinary questions and connection recovery retain their existing Chat
+surfaces. From a Task detail the owner can open a
+[delegated work session](delegated-work-sessions.md), send an instruction or stop
+that session. The Agent retains responsibility for the Task and its schedules.
 
 
 ## Connections

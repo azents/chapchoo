@@ -1,12 +1,19 @@
 use super::*;
 use chapchoo_persistence::{
-    AgentTaskCommand, AgentTaskContent, ConversationRequestKind, DEFAULT_WORK_SESSION_LIMIT,
-    TaskOwnerScope, WorkInboxOutcome, WorkInstructionDraft, WorkRecoveryDraft, WorkReport,
-    WorkReportKind, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
-    WorkSessionLaunchAdmission, WorkSessionRoute, WorkSessionTerminal,
+    AgentTaskCommand, AgentTaskContent, ConversationFieldChange, ConversationFieldUpdate,
+    ConversationRecordField, ConversationRecordKind, ConversationRecordUpdate,
+    ConversationRequestKind, DEFAULT_WORK_SESSION_LIMIT, TaskOwnerScope, WorkInboxOutcome,
+    WorkInstructionDraft, WorkRecoveryDraft, WorkReport, WorkReportKind, WorkRequestObservation,
+    WorkRequestOwnerScope, WorkSessionAssignment, WorkSessionLaunchAdmission, WorkSessionRoute,
+    WorkSessionTerminal, WorkTimelineRead,
 };
 
-async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestError> {
+async fn exercise_sessions(
+    store: &Store,
+    fixture: &Fixture,
+    postgres_url: Option<&str>,
+    sqlite_path: Option<&std::path::Path>,
+) -> Result<(), TestError> {
     let owner = fixture.owner.digest();
     let stranger = fixture.other.digest();
     let key = fixture.connector.digest();
@@ -181,6 +188,9 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         agent_id: agent,
         main_conversation_id: &main.conversation_id,
     };
+    if let Some(url) = postgres_url {
+        assert_catalog_lock_order(store, route(), url).await?;
+    }
     let (first, other) = tokio::try_join!(
         store.reserve_work_session(route()),
         store.reserve_work_session(route())
@@ -237,12 +247,120 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         Err(StoreError::InvalidTransition)
     ));
     let original = captured_piece(1, "first", b"private coordination")?;
+    let large_tool_output = vec![b'x'; 40_000];
+    let first_display = [ConversationRecordUpdate {
+        kind: ConversationRecordKind::Tool,
+        native_id: "tool-fixture".to_owned(),
+        fields: vec![
+            ConversationFieldUpdate {
+                field: ConversationRecordField::Description,
+                change: ConversationFieldChange::Replace(vec![b'v'; 32 * 1024]),
+            },
+            ConversationFieldUpdate {
+                field: ConversationRecordField::ToolOutput,
+                change: ConversationFieldChange::Replace(large_tool_output.clone()),
+            },
+        ],
+    }];
     store
-        .append_work_session_capture(route(), generation, &thread, &original, &[])
+        .append_work_session_capture(route(), generation, &thread, &original, &first_display)
         .await?;
     store
-        .append_work_session_capture(route(), generation, &thread, &original, &[])
+        .append_work_session_capture(route(), generation, &thread, &original, &first_display)
         .await?;
+    let timeline = WorkTimelineRead {
+        task: scope(),
+        session: &reservation.id,
+        before: None,
+        limit: 1,
+    };
+    let latest = store
+        .work_session_timeline(&owner, &timeline, fixture.now)
+        .await?;
+    assert_eq!(latest.items.len(), 1);
+    let tool = &latest.items[0];
+    assert_eq!(tool.kind, "TOOL");
+    let output = tool
+        .fields
+        .iter()
+        .find(|field| field.name == "TOOL_OUTPUT")
+        .ok_or("Tool output metadata missing")?;
+    assert!(output.body.is_empty());
+    assert_eq!(output.total_bytes, i64::try_from(large_tool_output.len())?);
+    let two_messages = store
+        .work_session_timeline(
+            &owner,
+            &WorkTimelineRead {
+                task: scope(),
+                limit: 2,
+                ..timeline
+            },
+            fixture.now,
+        )
+        .await?;
+    assert_eq!(two_messages.items.len(), 2);
+    assert!(two_messages.next_before.is_none());
+    let assignment = &two_messages.items[0];
+    assert_eq!(assignment.kind, "ASSIGNMENT");
+    assert!(assignment.instruction_text.is_none());
+    let metadata = assignment
+        .fields
+        .first()
+        .ok_or("Assignment body metadata missing")?;
+    assert_eq!(metadata.name, "INSTRUCTION");
+    assert!(metadata.body.is_empty());
+    let assignment_body = store
+        .work_session_timeline_field(
+            &owner,
+            &timeline,
+            assignment.ordinal,
+            &metadata.name,
+            0,
+            fixture.now,
+        )
+        .await?;
+    assert_eq!(
+        assignment_body.body,
+        b"Trace the delivery worker\n\nCompare the stored receipt."
+    );
+    let mut complete_output = Vec::new();
+    while complete_output.len() < large_tool_output.len() {
+        let part = store
+            .work_session_timeline_field(
+                &owner,
+                &timeline,
+                tool.ordinal,
+                "TOOL_OUTPUT",
+                u32::try_from(complete_output.len())?,
+                fixture.now,
+            )
+            .await?;
+        assert!(!part.body.is_empty());
+        complete_output.extend(part.body);
+    }
+    assert_eq!(complete_output, large_tool_output);
+    let prior = store
+        .work_session_timeline(
+            &owner,
+            &WorkTimelineRead {
+                before: latest.next_before,
+                task: scope(),
+                ..timeline
+            },
+            fixture.now,
+        )
+        .await?;
+    assert_eq!(prior.items[0].kind, "ASSIGNMENT");
+    assert_eq!(
+        prior.items[0].instruction_text.as_deref(),
+        Some("Trace the delivery worker\n\nCompare the stored receipt.")
+    );
+    assert!(matches!(
+        store
+            .work_session_timeline(&stranger, &timeline, fixture.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
     assert!(matches!(
         store
             .append_work_session_capture(
@@ -280,6 +398,11 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             },
         )
         .await?;
+    let current_route = store
+        .resolve_connector_route(&fixture.agent.computer.id)
+        .await?
+        .ok_or("Missing capable Connector")?;
+    assert!(current_route.work_sessions);
     let current_source = ConnectorSource {
         connection_id: &replacement.owner.connection_id,
         ..source
@@ -335,10 +458,49 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         WorkSessionLaunchAdmission::AlreadyAdmitted
     );
     let route = current;
+    const EXPIRE_LAUNCH_RESERVATION: &str =
+        "UPDATE work_session_executions SET lease_until=0 WHERE state='RUNNING'";
+    if let Some(url) = postgres_url {
+        let mut connection =
+            <AsyncPgConnection as diesel_async::AsyncConnection>::establish(url).await?;
+        diesel_async::RunQueryDsl::execute(
+            diesel::sql_query(EXPIRE_LAUNCH_RESERVATION),
+            &mut connection,
+        )
+        .await?;
+    }
+    if let Some(path) = sqlite_path {
+        let mut connection =
+            diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
+        diesel::sql_query(EXPIRE_LAUNCH_RESERVATION).execute(&mut connection)?;
+    }
+    let registration = store
+        .bind_notification_registration(
+            chapchoo_persistence::NotificationConnection::Hosted(&owner),
+            &chapchoo_persistence::BindNotificationRegistration {
+                installation_id: "work-approval-fixture",
+                previous: None,
+                transport: chapchoo_persistence::NotificationTransport::Local,
+                choice_id: "local",
+                envelope_key: None,
+                provider_registration: None,
+                expires_at: fixture.now + 60_000,
+            },
+        )
+        .await?;
     let approval_frame = captured_piece(3, "permission", b"original permission event")?;
     store
         .append_work_session_capture(route(), generation, &thread, &approval_frame, &[])
         .await?;
+    assert!(
+        store
+            .claim_local_notification(
+                chapchoo_persistence::NotificationConnection::Hosted(&owner),
+                &registration,
+            )
+            .await?
+            .is_none()
+    );
     let request = WorkRequestObservation {
         responder: "original-responder",
         occurrence: &approval_frame.position,
@@ -352,6 +514,120 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await?
             .is_none()
     );
+    let live = store
+        .list_owner_work_requests(&owner, agent, Default::default(), fixture.now)
+        .await?
+        .requests;
+    assert_eq!(live.len(), 1);
+    assert!(
+        live[0]
+            .notification_id
+            .as_deref()
+            .is_some_and(|value| value.starts_with("work-"))
+    );
+    let responders = (0..19)
+        .map(|index| format!("a-fixture-{index:02}"))
+        .collect::<Vec<_>>();
+    let large_question = vec![b'x'; 30 * 1024];
+    for (index, responder) in responders.iter().enumerate() {
+        let frame = captured_piece(i64::try_from(index)? + 4, responder, b"fixture approval")?;
+        store
+            .append_work_session_capture(route(), generation, &thread, &frame, &[])
+            .await?;
+        store
+            .poll_work_request(
+                route(),
+                generation,
+                &WorkRequestObservation {
+                    responder,
+                    occurrence: &frame.position,
+                    kind: ConversationRequestKind::Form,
+                    question: if index < 2 {
+                        &large_question
+                    } else {
+                        b"small fixture question"
+                    },
+                    remaining_ms: None,
+                },
+            )
+            .await?;
+    }
+    let listing = chapchoo_persistence::WorkApprovalQuery {
+        session_id: Some(&live[0].session_id),
+        ..Default::default()
+    };
+    let first = store
+        .list_owner_work_requests(&owner, agent, listing, fixture.now)
+        .await?;
+    assert!(first.has_more);
+    assert_eq!(first.requests.len(), 1);
+    assert_eq!(first.requests[0].responder, responders[0]);
+    let exact = store
+        .list_owner_work_requests(
+            &owner,
+            agent,
+            chapchoo_persistence::WorkApprovalQuery {
+                notification_id: live[0].notification_id.as_deref(),
+                ..Default::default()
+            },
+            fixture.now,
+        )
+        .await?;
+    assert!(!exact.has_more);
+    assert_eq!(exact.requests.len(), 1);
+    assert_eq!(exact.requests[0].responder, request.responder);
+
+    let mut listed = first
+        .requests
+        .iter()
+        .map(|row| row.responder.clone())
+        .collect::<Vec<_>>();
+    let mut boundary = (
+        first.requests[0].generation.clone(),
+        first.requests[0].responder.clone(),
+    );
+    loop {
+        let listing = chapchoo_persistence::WorkApprovalQuery {
+            session_id: Some(&live[0].session_id),
+            after: Some((&boundary.0, &boundary.1)),
+            ..Default::default()
+        };
+        let page = store
+            .list_owner_work_requests(&owner, agent, listing, fixture.now)
+            .await?;
+        listed.extend(page.requests.iter().map(|row| row.responder.clone()));
+        if !page.has_more {
+            break;
+        }
+        let last = page.requests.last().ok_or("Missing approval page cursor")?;
+        boundary = (last.generation.clone(), last.responder.clone());
+    }
+    let mut expected = responders.clone();
+    expected.push(request.responder.to_owned());
+    assert_eq!(listed, expected);
+    for responder in &responders {
+        store
+            .close_work_request(route(), generation, responder)
+            .await?;
+    }
+    let delivery = store
+        .claim_local_notification(
+            chapchoo_persistence::NotificationConnection::Hosted(&owner),
+            &registration,
+        )
+        .await?
+        .ok_or("Missing scoped permission delivery")?;
+    let handed_off = store
+        .begin_notification_handoff(&delivery)
+        .await?
+        .ok_or("Live permission was suppressed")?;
+    assert!(matches!(handed_off.event,
+        chapchoo_persistence::NotificationEvent::Permission { occurrence_id }
+        if Some(occurrence_id.as_str()) == live[0].notification_id.as_deref()));
+    assert!(handed_off.receipt_order.is_none());
+    store
+        .finish_notification(&delivery, chapchoo_persistence::NotificationResult::Retire)
+        .await?;
     let answer_scope = WorkRequestOwnerScope {
         task: scope(),
         session: &reservation.id,
@@ -438,6 +714,21 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         Err(StoreError::Conflict)
     ));
 
+    let coordination = store
+        .owner_work_coordination(&owner, &scope(), None, 24, fixture.now)
+        .await?;
+    assert!(
+        coordination
+            .iter()
+            .any(|event| event.event_id() == accepted && event.kind == "PROGRESS")
+    );
+    assert!(matches!(
+        store
+            .owner_work_coordination(&stranger, &scope(), None, 24, fixture.now)
+            .await,
+        Err(StoreError::NotFound)
+    ));
+
     let agent_text = ConversationText::parse("Inspect the later test".into())?;
     let owner_text = ConversationText::parse("Inspect the earlier test first".into())?;
     let instruction = WorkInstructionDraft {
@@ -445,6 +736,7 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         session: &reservation.id,
         request_id: "direct-fixture",
         text: &agent_text,
+        replaces: None,
     };
     let agent_input = store
         .accept_agent_work_instruction(route(), &instruction)
@@ -493,7 +785,7 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await?
     );
     store
-        .settle_work_instruction(route(), generation, &first.id, WorkInboxOutcome::Inserted)
+        .settle_work_instruction(route(), generation, &first.id, WorkInboxOutcome::Uncertain)
         .await?;
     let second = store
         .claim_work_instruction(route(), generation)
@@ -510,6 +802,64 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
     store
         .settle_work_instruction(route(), generation, &second.id, WorkInboxOutcome::Inserted)
         .await?;
+    assert!(
+        store
+            .claim_work_instruction(route(), generation)
+            .await?
+            .is_none()
+    );
+    let resend = WorkInstructionDraft {
+        request_id: "resend-owner-input",
+        replaces: Some(&owner_input),
+        ..owner_instruction
+    };
+    let resent_id = store
+        .accept_owner_work_instruction(&owner, &resend, fixture.now)
+        .await?;
+    assert_ne!(resent_id, owner_input);
+    assert_eq!(
+        store
+            .accept_owner_work_instruction(&owner, &resend, fixture.now)
+            .await?,
+        resent_id
+    );
+    assert!(matches!(
+        store
+            .accept_owner_work_instruction(
+                &owner,
+                &WorkInstructionDraft {
+                    request_id: "resend-owner-input-again",
+                    ..resend
+                },
+                fixture.now
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    let resent = store
+        .claim_work_instruction(route(), generation)
+        .await?
+        .ok_or("Missing explicit resend")?;
+    assert_eq!(resent.id, resent_id);
+    assert_eq!(resent.text, owner_text);
+    assert!(
+        store
+            .begin_work_instruction(route(), generation, &resent.id)
+            .await?
+    );
+    store
+        .settle_work_instruction(route(), generation, &resent.id, WorkInboxOutcome::Inserted)
+        .await?;
+    store
+        .settle_work_instruction(route(), generation, &resent.id, WorkInboxOutcome::Uncertain)
+        .await?;
+    let latest_instruction = store
+        .work_session_timeline(&owner, &timeline, fixture.now)
+        .await?;
+    assert_eq!(
+        latest_instruction.items[0].instruction_state.as_deref(),
+        Some("DELIVERED")
+    );
 
     let main_after_start = store
         .current_conversation(&owner, agent, fixture.now)
@@ -546,6 +896,14 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         store.begin_work_session(route(), &next.generation).await?,
         WorkSessionLaunchAdmission::AlreadyAdmitted
     );
+    store
+        .abandon_work_session_launch(
+            route(),
+            &next.generation,
+            current_source.connection_id,
+            WorkSessionTerminal::Failed,
+        )
+        .await?;
     assert_eq!(
         store.begin_work_session(route(), generation).await?,
         WorkSessionLaunchAdmission::AlreadyAdmitted
@@ -576,7 +934,12 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
         WorkSessionLaunchAdmission::Granted
     );
     store
-        .record_work_session_terminal(route(), &original.generation, WorkSessionTerminal::Failed)
+        .abandon_work_session_launch(
+            route(),
+            &original.generation,
+            current_source.connection_id,
+            WorkSessionTerminal::Failed,
+        )
         .await?;
     let request = WorkRecoveryDraft {
         task: scope(),
@@ -616,6 +979,213 @@ async fn exercise_sessions(store: &Store, fixture: &Fixture) -> Result<(), TestE
             .await,
         Err(StoreError::InvalidTransition)
     ));
+    let queued = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "stop-fixture",
+            WorkSessionAssignment {
+                title: "Queued work",
+                goal: "Check output",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    assert!(
+        store
+            .accept_agent_all_work_stop(&owner, agent, "stop-all-fixture", fixture.now)
+            .await?
+            .is_none()
+    );
+    let (sessions, total) = store
+        .list_owner_work_sessions(&owner, &scope(), None, 40, fixture.now)
+        .await?;
+    assert_eq!(usize::try_from(total)?, sessions.len());
+    let (older, _) = store
+        .list_owner_work_sessions(&owner, &scope(), Some(&sessions[0].id), 1, fixture.now)
+        .await?;
+    assert_eq!(older[0].id, sessions[1].id);
+    assert_eq!(
+        store
+            .owner_work_session(&owner, &scope(), &older[0].id, fixture.now)
+            .await?
+            .id,
+        older[0].id,
+    );
+    assert!(
+        sessions
+            .iter()
+            .any(|session| session.id == queued.id && session.state == "STOPPED")
+    );
+    let later = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "later-independent-fixture",
+            WorkSessionAssignment {
+                title: "Later work",
+                goal: "Check output",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    store
+        .accept_agent_all_work_stop(&owner, agent, "stop-all-fixture", fixture.now)
+        .await?;
+    let reserved = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Independent work was stopped")?;
+    assert_eq!(reserved.id, later.id);
+    assert_eq!(
+        store
+            .begin_work_session(route(), &reserved.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .record_work_session_terminal(
+            route(),
+            &reserved.generation,
+            WorkSessionTerminal::Interrupted,
+        )
+        .await?;
+    assert!(matches!(
+        store
+            .queue_work_session_recovery(
+                route(),
+                &WorkRecoveryDraft {
+                    task: scope(),
+                    failed_session: &reserved.id,
+                    request_id: "interrupted-recovery-fixture",
+                    safe_repeat_reason: "Completion was not confirmed",
+                },
+            )
+            .await,
+        Err(StoreError::InvalidTransition)
+    ));
+    assert!(
+        store
+            .list_owner_work_sessions(&owner, &scope(), None, 40, fixture.now)
+            .await?
+            .0
+            .iter()
+            .any(|session| session.id == reserved.id && session.state == "INTERRUPTED")
+    );
+    let resume_draft = WorkInstructionDraft {
+        task: scope(),
+        session: &reservation.id,
+        request_id: "resume-previous-native-thread",
+        text: &owner_text,
+        replaces: None,
+    };
+    let pending_resume = store
+        .accept_owner_work_instruction(&owner, &resume_draft, fixture.now)
+        .await?;
+    let reopening = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Missing resumable worker")?;
+    assert_eq!(reopening.id, reservation.id);
+    let (target, _) = reopening.resume.ok_or("Missing retained native thread")?;
+    assert_eq!(
+        store
+            .begin_work_session(route(), &reopening.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .abandon_work_session_launch(
+            route(),
+            &reopening.generation,
+            current_source.connection_id,
+            WorkSessionTerminal::Failed,
+        )
+        .await?;
+    let accepted = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Unopened attempt displaced the pending resume")?;
+    assert_ne!(accepted.generation, reopening.generation);
+    assert!(
+        accepted.resume.ok_or("Lost the previous native thread")?.0 == target,
+        "Reserving after an abandoned launch must retain the original native target"
+    );
+    assert_eq!(
+        store
+            .begin_work_session(route(), &accepted.generation)
+            .await?,
+        WorkSessionLaunchAdmission::Granted
+    );
+    store
+        .observe_work_session_start(route(), &accepted.generation, &thread, &captured)
+        .await?;
+    assert!(
+        store
+            .begin_work_instruction(route(), &accepted.generation, &pending_resume)
+            .await?
+    );
+    store
+        .record_work_session_terminal(
+            route(),
+            &accepted.generation,
+            WorkSessionTerminal::Interrupted,
+        )
+        .await?;
+    let blocker = store
+        .accept_work_session_assignment(
+            &current_source,
+            &main.conversation_id,
+            scope(),
+            "reserve-final-capacity-slot",
+            WorkSessionAssignment {
+                title: "Use the available slot",
+                goal: "Keep the resend waiting for capacity",
+                handover: None,
+                requested_directory: None,
+            },
+        )
+        .await?;
+    let occupied = store
+        .reserve_work_session(route())
+        .await?
+        .ok_or("Missing capacity blocker")?;
+    assert_eq!(occupied.id, blocker.id);
+    store
+        .accept_owner_work_instruction(
+            &owner,
+            &WorkInstructionDraft {
+                request_id: "resend-interrupted-work",
+                replaces: Some(&pending_resume),
+                ..resume_draft
+            },
+            fixture.now,
+        )
+        .await?;
+    assert!(store.reserve_work_session(route()).await?.is_none());
+    let waiting = store
+        .owner_work_session(&owner, &scope(), &accepted.id, fixture.now)
+        .await?;
+    assert_eq!(waiting.state, "QUEUED");
+    assert_eq!(waiting.queue_reason.as_deref(), Some("CAPACITY"));
+    assert!(waiting.can_stop && waiting.generation.is_none());
+    store
+        .stop_queued_work_session(&owner, scope(), &accepted.id, fixture.now)
+        .await?;
+    store
+        .request_work_session_stop(
+            &owner,
+            scope(),
+            &occupied.id,
+            &occupied.generation,
+            fixture.now,
+        )
+        .await?;
+    assert!(store.reserve_work_session(route()).await?.is_none());
     store
         .stop_all_work_sessions(&owner, agent, fixture.now)
         .await?;
@@ -655,7 +1225,7 @@ fn sqlite_work_session_authority() -> Result<(), TestError> {
     let runtime = tokio::runtime::Runtime::new()?;
     let store = runtime.block_on(Store::connect_sqlite(path.clone(), cipher))?;
     let fixture = runtime.block_on(fixture(&store))?;
-    runtime.block_on(exercise_sessions(&store, &fixture))?;
+    runtime.block_on(exercise_sessions(&store, &fixture, None, Some(&path)))?;
     let mut connection = diesel::SqliteConnection::establish(path.to_str().ok_or("Invalid path")?)?;
     let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
     assert_eq!(late.state, "STOPPED");
@@ -689,7 +1259,7 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
         let runtime = tokio::runtime::Runtime::new()?;
         let store = runtime.block_on(Store::connect_postgres(url.clone(), cipher))?;
         let fixture = runtime.block_on(fixture(&store))?;
-        runtime.block_on(exercise_sessions(&store, &fixture))?;
+        runtime.block_on(exercise_sessions(&store, &fixture, Some(&url), None))?;
         let mut connection = AsyncConnectionWrapper::<AsyncPgConnection>::establish(&url)?;
         let late: LateReport = diesel::sql_query(LATE_REPORT).get_result(&mut connection)?;
         assert_eq!(late.state, "STOPPED");
@@ -702,4 +1272,61 @@ fn postgres_work_session_authority() -> Result<(), TestError> {
     })();
     control.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))?;
     result
+}
+
+async fn assert_catalog_lock_order(
+    store: &Store,
+    route: WorkSessionRoute<'_>,
+    url: &str,
+) -> Result<(), TestError> {
+    use diesel_async::{AsyncConnection, SimpleAsyncConnection};
+    use std::time::Duration;
+
+    let mut blocker = AsyncPgConnection::establish(url).await?;
+    let mut observer = AsyncPgConnection::establish(url).await?;
+    let pid: BackendPid = diesel_async::RunQueryDsl::get_result(
+        diesel::sql_query("SELECT pg_backend_pid() AS pid"),
+        &mut blocker,
+    )
+    .await?;
+    blocker
+        .batch_execute(
+            "BEGIN; SELECT t.id FROM teams t JOIN agents a ON a.team_id=t.id
+             WHERE a.handle='chat-fixture' FOR NO KEY UPDATE OF t",
+        )
+        .await?;
+    let (catalog, order) = tokio::join!(store.work_sessions_available(route), async {
+        let queued = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let wait: LockWait = diesel_async::RunQueryDsl::get_result(
+                    diesel::sql_query(
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                         WHERE $1=ANY(pg_blocking_pids(pid))) AS blocked",
+                    )
+                    .bind::<diesel::sql_types::Integer, _>(pid.pid),
+                    &mut observer,
+                )
+                .await?;
+                if wait.blocked {
+                    return Ok::<(), TestError>(());
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let computer = blocker
+            .batch_execute(
+                "SELECT c.id FROM computers c JOIN agents a ON a.computer_id=c.id
+                 WHERE a.handle='chat-fixture' FOR NO KEY UPDATE OF c NOWAIT",
+            )
+            .await;
+        let release = blocker.batch_execute("ROLLBACK").await;
+        queued??;
+        computer?;
+        release?;
+        Ok::<(), TestError>(())
+    });
+    order?;
+    assert!(catalog?);
+    Ok(())
 }

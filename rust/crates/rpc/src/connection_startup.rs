@@ -202,7 +202,7 @@ async fn dispatch_target(
                     let selected = conversation
                         .project_instructions_for_startup(&route, &agent_id, &conversation_id)
                         .await?;
-                    let catalog = chapchoo_service::ConversationToolBackend::catalog_definition()?;
+                    let catalog = chapchoo_service::ConversationToolBackend::catalog_definition_with_delegation(route.work_sessions)?;
                     conversation
                         .admit_project_refresh(
                             &route,
@@ -263,7 +263,10 @@ async fn dispatch_target(
             if already_sealed {
                 return Ok::<(), chapchoo_service::ServiceError>(());
             }
-            let catalog = chapchoo_service::ConversationToolBackend::catalog_definition()?;
+            let catalog =
+                chapchoo_service::ConversationToolBackend::catalog_definition_with_delegation(
+                    route.work_sessions,
+                )?;
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 if stopped(stop) || Instant::now() >= deadline {

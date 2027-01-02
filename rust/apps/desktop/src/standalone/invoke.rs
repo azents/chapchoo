@@ -166,5 +166,12 @@ pub(super) async fn desktop_local_task_call(
     use crate::client::connections::Error;
     let host = state.host().await.map_err(|_| Error::MacUnavailable)?;
     host.check().map_err(|_| Error::MacUnavailable)?;
-    crate::client::tasks::local_call(&host.computers, &host.owner, operation, payload).await
+    crate::client::tasks::local_call(
+        &host.computers,
+        &host.owner,
+        &host.stops,
+        operation,
+        payload,
+    )
+    .await
 }

@@ -1,3 +1,4 @@
+import { WorkSessionLiveApprovals } from "@chapchoo/rpc-client/wire/computers";
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { attachmentPresentation, containerUser } from "./chatContainerFixture";
@@ -38,6 +39,16 @@ async function fixture(page: Page, stopped = false): Promise<string[]> {
         break;
       case "conversations.model":
         value = {};
+        break;
+      case "computers.tasks.command":
+        expect(route.request().postDataJSON()).toMatchObject({
+          json: { operation: "work_approvals" },
+        });
+        value = Array.from(
+          WorkSessionLiveApprovals.encode(
+            WorkSessionLiveApprovals.create(),
+          ).finish(),
+        );
         break;
       default:
         throw new Error(

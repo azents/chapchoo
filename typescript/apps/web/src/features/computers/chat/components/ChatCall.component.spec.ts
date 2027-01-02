@@ -1,3 +1,4 @@
+import { WorkSessionLiveApprovals } from "@chapchoo/rpc-client/wire/computers";
 import { expect, test } from "@playwright/test";
 import superjson from "superjson";
 import { installChatChanges } from "./chatChangeFixture";
@@ -221,6 +222,16 @@ test("Call owns the empty Send slot and only captures for a fresh admission", as
           break;
         case "conversations.model":
           value = {};
+          break;
+        case "computers.tasks.command":
+          expect(route.request().postDataJSON()).toMatchObject({
+            json: { operation: "work_approvals" },
+          });
+          value = Array.from(
+            WorkSessionLiveApprovals.encode(
+              WorkSessionLiveApprovals.create(),
+            ).finish(),
+          );
           break;
         default:
           throw new Error(`Unexpected request: ${method}`);

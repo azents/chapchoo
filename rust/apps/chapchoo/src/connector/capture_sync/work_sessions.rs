@@ -5,13 +5,14 @@ mod inbox;
 mod reports;
 use chapchoo_domain::ConversationText;
 use chapchoo_harness::{
-    InteractiveRequest, NativeAnswerOperation, NativeWorkerGroup, NativeWorkerSession,
+    InteractiveRequest, NativeAnswerOperation, NativeForeground, NativeWorkerGroup,
+    NativeWorkerSession,
 };
 use reports::Reporter;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
-pub(in crate::connector) const PROTOCOL_VERSION: u32 = 0;
+pub(in crate::connector) const PROTOCOL_VERSION: u32 = 1;
 
 pub(super) struct WorkSessions {
     native: NativeHandle,
@@ -24,6 +25,17 @@ struct State {
     native: NativeHandle,
     group: Option<NativeWorkerGroup>,
     active: BTreeMap<String, Running>,
+    unopened: Option<(
+        captured::WorkSessionGeneration,
+        captured::WorkSessionTerminal,
+    )>,
+    last_route: Option<WorkerRoute>,
+}
+
+struct WorkerRoute {
+    channel: Channel,
+    source: captured::CaptureSource,
+    key: BearerSecret,
 }
 
 struct Running {
@@ -41,6 +53,7 @@ struct Running {
     stop_requested: bool,
     stop_dispatched: bool,
     instruction: Option<InstructionDelivery>,
+    confirmed_exit: bool,
 }
 
 enum InstructionDelivery {
@@ -56,6 +69,8 @@ impl WorkSessions {
                 native,
                 group: None,
                 active: BTreeMap::new(),
+                unopened: None,
+                last_route: None,
             })),
             tick: JoinSet::new(),
         }
@@ -116,11 +131,37 @@ impl WorkSessions {
             }
         }
         let mut state = self.state.lock().await;
-        state.active.clear();
-        if let Some(group) = state.group.take() {
-            result = crate::completion::complete(result, group.finish().await.map_err(Into::into));
+        let retirement = state.retire_group().await;
+        if let Some(last) = state.last_route.take()
+            && (state.unopened.is_some()
+                || state.active.values().any(|worker| worker.confirmed_exit))
+        {
+            let lease = chapchoo_harness::ContinuationRouteLease::open();
+            let closed = lease.route();
+            drop(lease);
+            let mut client = ConnectorCaptureClient::new(last.channel);
+            let settle = async {
+                state
+                    .settle_unopened(&mut client, &last.source, &last.key)
+                    .await?;
+                while state.active.values().any(|worker| worker.confirmed_exit) {
+                    state
+                        .reconcile(&mut client, &last.source, &last.key, &closed)
+                        .await?;
+                    if state.active.values().any(|worker| worker.confirmed_exit) {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+                Ok::<(), AppError>(())
+            };
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(5), settle).await,
+                Ok(Ok(()))
+            ) {
+                tracing::debug!("Worker settlement will resume on confirmed execution retirement");
+            }
         }
-        result
+        crate::completion::complete(result, retirement)
     }
 }
 
@@ -132,18 +173,30 @@ impl State {
         key: &BearerSecret,
         route: &chapchoo_harness::ContinuationRoute,
     ) -> Result<(), AppError> {
+        self.last_route = Some(WorkerRoute {
+            channel: channel.clone(),
+            source: source.clone(),
+            key: BearerSecret::parse(key.expose().to_owned())?,
+        });
         let mut client = ConnectorCaptureClient::new(channel.clone())
             .max_decoding_message_size(64 * 1024)
             .max_encoding_message_size(64 * 1024);
+        self.settle_unopened(&mut client, &source, key).await?;
+        if self
+            .group
+            .as_ref()
+            .is_some_and(NativeWorkerGroup::is_closed)
+        {
+            self.retire_group().await?;
+        }
         self.reconcile(&mut client, &source, key, route).await?;
-        if (self.active.is_empty()
-            || self
-                .group
-                .as_ref()
-                .is_some_and(NativeWorkerGroup::is_closed))
+        if self.active.is_empty()
             && let Some(group) = self.group.take()
         {
             group.finish().await?;
+        }
+        if self.group.is_none() && self.active.values().any(|worker| !worker.confirmed_exit) {
+            return Ok(());
         }
         if !route.is_open() {
             return Ok(());
@@ -209,6 +262,8 @@ impl State {
         if !route.is_open() {
             return Ok(());
         }
+        // Record the pre-native boundary before the launch grant can be committed.
+        self.unopened = Some((generation.clone(), captured::WorkSessionTerminal::Failed));
         if !client
             .begin_work_session(request(generation.clone(), key)?)
             .await?
@@ -218,13 +273,7 @@ impl State {
             return Ok(());
         }
         if stop_requested(&mut client, key, &generation).await? {
-            report_terminal(
-                &mut client,
-                generation,
-                captured::WorkSessionTerminal::Stopped,
-                key,
-            )
-            .await?;
+            self.unopened = Some((generation, captured::WorkSessionTerminal::Stopped));
             return Ok(());
         }
         let opened = async {
@@ -246,32 +295,18 @@ impl State {
         .await;
         let session = match opened {
             Ok(session) => session,
-            Err(error) => {
-                let outcome = match error {
-                    chapchoo_harness::Error::Storage
-                    | chapchoo_harness::Error::Authentication
-                    | chapchoo_harness::Error::UnsupportedRuntime => {
-                        captured::WorkSessionTerminal::Failed
-                    }
-                    _ => captured::WorkSessionTerminal::Uncertain,
-                };
-                report_terminal(&mut client, generation, outcome, key).await?;
+            Err(_) => {
+                // Opening an idle thread never submits the assignment or an instruction.
                 return Ok(());
             }
         };
         if let Some(expected) = reservation.resume_target {
             let target = wire_target(&session)?;
             if target != expected {
-                report_terminal(
-                    &mut client,
-                    generation,
-                    captured::WorkSessionTerminal::Failed,
-                    key,
-                )
-                .await?;
                 return Ok(());
             }
         }
+        self.unopened = None;
         self.active.insert(
             reservation.session_id,
             Running {
@@ -289,8 +324,54 @@ impl State {
                 stop_requested: false,
                 stop_dispatched: false,
                 instruction: None,
+                confirmed_exit: false,
             },
         );
+        Ok(())
+    }
+
+    async fn retire_group(&mut self) -> Result<(), AppError> {
+        if let Some(group) = self.group.take() {
+            group
+                .finish_observing_exit(|| {
+                    for worker in self.active.values_mut() {
+                        worker.confirmed_exit = true;
+                        worker.initial_prompt = None;
+                    }
+                })
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn settle_unopened(
+        &mut self,
+        client: &mut ConnectorCaptureClient<Channel>,
+        source: &captured::CaptureSource,
+        key: &BearerSecret,
+    ) -> Result<(), AppError> {
+        let Some((mut generation, outcome)) = self.unopened.clone() else {
+            return Ok(());
+        };
+        let previous = generation
+            .route
+            .as_mut()
+            .and_then(|route| route.source.replace(source.clone()))
+            .ok_or("Missing worker launch source")?;
+        let request = captured::WorkSessionEnded {
+            generation: Some(generation),
+            outcome: outcome as i32,
+            unopened_connection_id: Some(previous.connection_id),
+        };
+        match client
+            .report_work_session_terminal(super::request(request, key)?)
+            .await
+        {
+            Ok(_) => {}
+            Err(error) if error.code() == tonic::Code::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.unopened = None;
         Ok(())
     }
 
@@ -308,12 +389,14 @@ impl State {
                 tracing::debug!("Continuity of the work session could not be established");
                 continue;
             }
-            worker.reporter.refresh(client, &worker.generation)?;
-            if (!worker.thread_registered || worker.initial_prompt.is_some())
-                && worker.start(client, key, route).await.is_err()
-            {
-                tracing::debug!("Work session will resume before its first prompt");
-                continue;
+            if !worker.confirmed_exit {
+                worker.reporter.refresh(client, &worker.generation)?;
+                if (!worker.thread_registered || worker.initial_prompt.is_some())
+                    && worker.start(client, key, route).await.is_err()
+                {
+                    tracing::debug!("Work session will resume before its first prompt");
+                    continue;
+                }
             }
             if !worker.stop_requested {
                 match stop_requested(client, key, &worker.generation).await {
@@ -321,7 +404,8 @@ impl State {
                     Err(_) => tracing::debug!("Work session stop status is unavailable"),
                 }
             }
-            if worker.stop_requested
+            if !worker.confirmed_exit
+                && worker.stop_requested
                 && !worker.stop_dispatched
                 && let Some(target) = worker.session.observation()?.work
                 && worker.turn.as_deref() == Some(target.work_id.as_str())
@@ -331,9 +415,65 @@ impl State {
                     Err(_) => false,
                 };
             }
-            if worker.publish_capture(client, key).await.is_err() {
-                tracing::debug!("Work session capture will resume from its acknowledged position");
-                continue;
+            if worker.thread_registered {
+                match worker.publish_capture(client, key).await {
+                    Err(error)
+                        if worker.confirmed_exit
+                            && matches!(
+                                error.downcast_ref::<chapchoo_harness::Error>(),
+                                Some(
+                                    chapchoo_harness::Error::CaptureCorrupt
+                                        | chapchoo_harness::Error::CaptureConflict
+                                )
+                            ) =>
+                    {
+                        tracing::warn!(
+                            "Stopped draining an invalid capture after confirmed worker exit"
+                        );
+                    }
+                    Err(_) => {
+                        tracing::debug!(
+                            "Work session capture will resume from its acknowledged position"
+                        );
+                        continue;
+                    }
+                    Ok(false)
+                        if worker.confirmed_exit
+                            || worker.stop_requested
+                            || worker.outcome.is_some()
+                            || worker.session.is_closed() =>
+                    {
+                        continue;
+                    }
+                    Ok(_) => {}
+                }
+            }
+            if worker.confirmed_exit
+                && matches!(
+                    worker.outcome,
+                    None | Some(captured::WorkSessionTerminal::Uncertain)
+                )
+            {
+                worker.outcome = Some(if worker.stop_requested {
+                    captured::WorkSessionTerminal::Stopped
+                } else {
+                    captured::WorkSessionTerminal::Interrupted
+                });
+                worker.outcome_reported = false;
+            } else if worker.stop_requested
+                && matches!(
+                    worker.outcome,
+                    None | Some(captured::WorkSessionTerminal::Uncertain)
+                )
+            {
+                let observation = worker.session.observation()?;
+                if observation.work.is_none()
+                    && observation.foreground == NativeForeground::Idle
+                    && (!worker.send_attempted || worker.turn.is_some())
+                {
+                    worker.outcome = Some(captured::WorkSessionTerminal::Stopped);
+                    worker.outcome_reported = false;
+                }
             }
             if worker.outcome.is_none()
                 && !worker.stop_requested
@@ -657,18 +797,18 @@ impl Running {
         Ok(())
     }
 
-    /// Publish contiguous records before interpreting terminal observations.
+    /// Publish one contiguous batch. True means the acknowledged cursor reached EOF.
     async fn publish_capture(
         &mut self,
         client: &mut ConnectorCaptureClient<Channel>,
         key: &BearerSecret,
-    ) -> Result<(), AppError> {
+    ) -> Result<bool, AppError> {
         let capture = self.session.capture();
         let snapshot = capture.snapshot()?;
         let mut pass = capture.begin(&snapshot, self.cursor.as_ref())?;
         for _ in 0..16 {
             let Some(event) = pass.next_event()? else {
-                break;
+                return Ok(true);
             };
             send_event(client, key, &self.generation, &snapshot, &event).await?;
             self.cursor = Some(event.position.clone());
@@ -693,7 +833,7 @@ impl Running {
                 self.outcome_reported = false;
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -811,6 +951,7 @@ async fn report_terminal(
             captured::WorkSessionEnded {
                 generation: Some(generation),
                 outcome: outcome as i32,
+                unopened_connection_id: None,
             },
             key,
         )?)

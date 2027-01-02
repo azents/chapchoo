@@ -23,11 +23,12 @@ pub use conversations::{
     IndependentInputParent, InputAdmissionPolicy, OwnerInputEpoch,
 };
 pub use conversations::{
-    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkInboxNotice, WorkInboxOutcome,
-    WorkInstruction, WorkInstructionDraft, WorkRecoveryDraft, WorkReport, WorkReportKind,
+    DEFAULT_WORK_SESSION_LIMIT, ReservedWorkSession, WorkApprovalPage, WorkApprovalQuery,
+    WorkCoordinationEvent, WorkInboxNotice, WorkInboxOutcome, WorkInstruction,
+    WorkInstructionDraft, WorkOwnerLiveRequest, WorkRecoveryDraft, WorkReport, WorkReportKind,
     WorkRequestObservation, WorkRequestOwnerScope, WorkSessionAssignment,
     WorkSessionLaunchAdmission, WorkSessionOverview, WorkSessionRoute, WorkSessionSummary,
-    WorkSessionTerminal,
+    WorkSessionTerminal, WorkTimelineField, WorkTimelineItem, WorkTimelinePage, WorkTimelineRead,
 };
 pub use conversations::{QueuedInputCursor, QueuedInputEntry};
 mod creation_results;

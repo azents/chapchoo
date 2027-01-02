@@ -251,6 +251,11 @@ impl NativeWorkerGroup {
     pub async fn finish(self) -> Result<(), Error> {
         self.process.finish().await
     }
+
+    /// Report the kernel-confirmed exit even if credential cleanup fails afterward.
+    pub async fn finish_observing_exit(self, exited: impl FnOnce()) -> Result<(), Error> {
+        self.process.finish_observing_exit(exited).await
+    }
 }
 
 impl NativeWorkerSession {
@@ -329,7 +334,11 @@ impl NativeWorkerSession {
 }
 
 impl WorkerProcess {
-    async fn finish(mut self) -> Result<(), Error> {
+    async fn finish(self) -> Result<(), Error> {
+        self.finish_observing_exit(|| {}).await
+    }
+
+    async fn finish_observing_exit(mut self, exited: impl FnOnce()) -> Result<(), Error> {
         self.end.cancel();
         #[cfg(target_os = "macos")]
         if let Some(scope) = &mut self.mac {
@@ -349,6 +358,7 @@ impl WorkerProcess {
             .wait()
             .await
             .map_err(|_| Error::RetirementUnknown)?;
+        exited();
         if tokio::time::timeout(Duration::from_secs(1), &mut self.driver)
             .await
             .is_err()

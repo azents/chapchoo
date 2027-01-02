@@ -1,5 +1,6 @@
 "use client";
 import { chatCopy, requestErrorLabel } from "@chapchoo/chat/copy";
+import { WorkSessionLimit } from "@chapchoo/chat/WorkSessionLimit";
 import { formatDisplayDate } from "@chapchoo/ui/displayFormatting";
 import {
   randomAgentPalette,
@@ -22,6 +23,7 @@ import { AgentToolsPage } from "../AgentToolsPage";
 import { creationCopy } from "../creationCopy";
 import { computerDetailCopy } from "../detailCopy";
 import { SystemPromptPage } from "../SystemPromptPage";
+import { useAgentTaskClient } from "./useAgentTasksContainer";
 import { useComputerActions } from "./useComputerActions";
 import type {
   AgentsInput,
@@ -46,6 +48,7 @@ export function useAgentsContainer({
   const copy = computerCopy(locale);
   const profileCopy = creationCopy(locale);
   const detailCopy = computerDetailCopy(locale);
+  const workClient = useAgentTaskClient().work;
   const [detailsOpened, setDetailsOpened] = useState(false);
   const { value: display } = useDisplay();
   const appearance = useAppearanceControl();
@@ -243,6 +246,15 @@ export function useAgentsContainer({
   });
   return {
     initial,
+    workSessionLimitControl:
+      data.type === "detail" && auth.state.type === "AUTHENTICATED"
+        ? createElement(WorkSessionLimit, {
+            key: data.agent.id,
+            agentId: data.agent.id,
+            client: workClient,
+            locale,
+          })
+        : null,
     systemPromptControl:
       data.type === "detail" && auth.state.type === "AUTHENTICATED"
         ? createElement(SystemPromptPage, {

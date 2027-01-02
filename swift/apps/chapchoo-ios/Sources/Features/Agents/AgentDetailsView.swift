@@ -147,6 +147,7 @@ struct AgentDetailsView: View {
           if let connection = details.observed.modelConnectionName {
             LabeledContent("Model connection", value: connection)
           }
+          WorkSessionLimitForm(active: active, agentID: agent.id)
         }
         .listRowBackground(ChapchooTheme.surfaceWarm)
         Section("Tools") {

@@ -143,3 +143,22 @@ fn publication_arguments_preserve_text_and_reject_unbound_target_or_retry_fields
     ));
     Ok(())
 }
+
+#[test]
+fn delegation_capability_extends_the_existing_preparation_catalog()
+-> Result<(), Box<dyn std::error::Error>> {
+    let original: serde_json::Value =
+        serde_json::from_slice(&ConversationToolBackend::catalog_definition()?)?;
+    let capable: serde_json::Value = serde_json::from_slice(
+        &ConversationToolBackend::catalog_definition_with_delegation(true)?,
+    )?;
+    let original = original["tools"].as_array().ok_or("Missing base tools")?;
+    let capable = capable["tools"].as_array().ok_or("Missing capable tools")?;
+    assert!(capable.starts_with(original));
+    let extended = &capable[original.len()..];
+    assert_eq!(extended.len(), chapchoo_domain::DELEGATED_WORK_TOOLS.len());
+    for name in chapchoo_domain::DELEGATED_WORK_TOOLS {
+        assert!(extended.iter().any(|tool| tool["name"] == name));
+    }
+    Ok(())
+}

@@ -3,9 +3,9 @@
 use super::*;
 use chapchoo_domain::NativeConversationId;
 use chapchoo_persistence::{
-    CapturedEventPair, ConversationAnswer, ConversationRecordKind, ReservedWorkSession,
-    WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission, WorkSessionRoute,
-    WorkSessionTerminal,
+    CapturedEventPair, ConversationAnswer, ConversationRecordField, ConversationRecordKind,
+    ReservedWorkSession, WorkRequestObservation, WorkRequestOwnerScope, WorkSessionLaunchAdmission,
+    WorkSessionRoute, WorkSessionTerminal,
 };
 use serde::Deserialize;
 
@@ -14,8 +14,13 @@ impl ConversationService {
         &self,
         route: WorkSessionRoute<'_>,
         task: &str,
+        before: Option<&str>,
+        limit: i64,
     ) -> Result<Vec<chapchoo_persistence::WorkSessionOverview>, ServiceError> {
-        Ok(self.store.inspect_agent_work_sessions(route, task).await?)
+        Ok(self
+            .store
+            .inspect_agent_work_sessions(route, task, before, limit)
+            .await?)
     }
 
     pub async fn queue_work_session_recovery(
@@ -296,6 +301,19 @@ impl ConversationService {
             .record_work_session_terminal(route, generation, outcome)
             .await?)
     }
+
+    pub async fn abandon_work_session_launch(
+        &self,
+        route: WorkSessionRoute<'_>,
+        generation: &str,
+        unopened_connection: &str,
+        outcome: WorkSessionTerminal,
+    ) -> Result<(), ServiceError> {
+        Ok(self
+            .store
+            .abandon_work_session_launch(route, generation, unopened_connection, outcome)
+            .await?)
+    }
 }
 
 fn work_session_display(
@@ -317,7 +335,7 @@ fn work_session_display(
         #[serde(borrow)]
         item: Option<Item<'a>>,
     }
-    #[derive(Deserialize)]
+    #[derive(Clone, Copy, Deserialize)]
     struct Item<'a> {
         #[serde(rename = "type")]
         kind: &'a str,
@@ -328,7 +346,7 @@ fn work_session_display(
         return Err(NativeNormalizationError::WrongSession);
     }
     let display = match frame.method {
-        "item/agentMessage/delta" => true,
+        "item/agentMessage/delta" | "turn/plan/updated" => true,
         "item/started" | "item/completed" => frame.params.item.is_some_and(|item| {
             matches!(
                 item.kind,
@@ -340,26 +358,78 @@ fn work_session_display(
     if !display {
         return Ok(Vec::new());
     }
-    let normalized = normalize_captured_event(snapshot, position, native, raw)?;
-    Ok(normalized
-        .records
-        .into_iter()
-        .filter(|record| {
-            matches!(
-                record.kind,
-                ConversationRecordKind::Assistant
-                    | ConversationRecordKind::Tool
-                    | ConversationRecordKind::Plan
-                    | ConversationRecordKind::Notice
-            )
-        })
-        .collect())
+    let mut records = normalize_captured_event(snapshot, position, native, raw)?.records;
+    let text_plan = frame.params.item.is_some_and(|item| item.kind == "plan");
+    for record in &mut records {
+        if text_plan && record.kind == ConversationRecordKind::Notice {
+            record.kind = ConversationRecordKind::Plan;
+        }
+        if record.kind == ConversationRecordKind::Assistant {
+            let status = if frame.method == "item/agentMessage/delta" {
+                "in_progress"
+            } else {
+                "completed"
+            };
+            record.fields.push(super::normalize::replace(
+                ConversationRecordField::Status,
+                &status,
+            )?);
+        }
+    }
+    records.retain(|record| {
+        matches!(
+            record.kind,
+            ConversationRecordKind::Assistant
+                | ConversationRecordKind::Tool
+                | ConversationRecordKind::Plan
+                | ConversationRecordKind::Notice
+        )
+    });
+    Ok(records)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use chapchoo_domain::EventOccurrenceId;
+    use chapchoo_persistence::ConversationFieldChange;
+
+    #[test]
+    fn work_transcript_marks_assistant_messages_as_live_until_completion()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let snapshot = SnapshotId::parse("work-capture".into())?;
+        let thread = NativeConversationId::parse("work-thread".into())?;
+        let position = SourcePosition::new(1, EventOccurrenceId::parse("event".into())?)?;
+        for (method, status, fields) in [
+            (
+                "item/agentMessage/delta",
+                "in_progress",
+                serde_json::json!({"itemId":"item","delta":"Partial"}),
+            ),
+            (
+                "item/completed",
+                "completed",
+                serde_json::json!({"item":{"id":"item","type":"agentMessage","text":"Final"}}),
+            ),
+        ] {
+            let mut params = fields;
+            params["threadId"] = serde_json::json!("work-thread");
+            params["turnId"] = serde_json::json!("turn");
+            let raw = serde_json::to_vec(&serde_json::json!({"method":method,"params":params}))?;
+            let records = work_session_display(&snapshot, &thread, &position, &raw)?;
+            assert_eq!(records[0].kind, ConversationRecordKind::Assistant);
+            let field = records[0]
+                .fields
+                .iter()
+                .find(|field| field.field == ConversationRecordField::Status)
+                .ok_or("Missing work transcript status")?;
+            let ConversationFieldChange::Replace(ref body) = field.change else {
+                return Err("Work transcript status must replace the prior value".into());
+            };
+            assert_eq!(serde_json::from_slice::<String>(body)?, status);
+        }
+        Ok(())
+    }
 
     #[test]
     fn work_transcripts_keep_command_results_and_exclude_coordination_payloads()
@@ -386,6 +456,17 @@ mod tests {
             work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes())?;
         assert_eq!(projected.len(), 1);
         assert_eq!(projected[0].kind, ConversationRecordKind::Tool);
+        let plan = serde_json::json!({
+            "method":"turn/plan/updated","params":{
+                "threadId":"work-thread","turnId":"turn",
+                "plan":[{"step":"Review fixture","status":"completed"},
+                        {"step":"Check output","status":"inProgress"}]
+            }
+        });
+        let plan =
+            work_session_display(&snapshot, &thread, &position, plan.to_string().as_bytes())?;
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].kind, ConversationRecordKind::Plan);
         event["params"]["threadId"] = "sibling".into();
         assert!(matches!(
             work_session_display(&snapshot, &thread, &position, event.to_string().as_bytes()),
